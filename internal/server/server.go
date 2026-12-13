@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"glimmer/internal/cfaccess"
 	"glimmer/internal/config"
 	"glimmer/internal/db"
 	"glimmer/internal/httpguard"
@@ -25,6 +26,7 @@ type Server struct {
 	cfg           *config.Config
 	db            *db.DB
 	sessions      *sessionStore
+	access        *cfaccess.Verifier
 	limiter       *rateLimiter
 	authLimiter   *rateLimiter
 	pwGate        *httpguard.PasswordGate
@@ -42,6 +44,7 @@ func New(cfg *config.Config, database *db.DB) *Server {
 	ttl := time.Duration(cfg.Admin.SessionHours) * time.Hour
 	return &Server{
 		cfg:         cfg,
+		access:      cfaccess.New(cfg.Admin.CloudflareAccess),
 		db:          database,
 		sessions:    newSessionStore(database, ttl),
 		limiter:     newRateLimiter(1 * time.Second),

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"glimmer/internal/cfaccess"
 )
 
 type Config struct {
@@ -46,6 +48,10 @@ type AdminConfig struct {
 	Username     string `toml:"username"`
 	PasswordHash string `toml:"password_hash"`
 	SessionHours int    `toml:"session_hours"`
+	// CloudflareAccess, when set, signs a visitor in to /admin without the
+	// password form if Cloudflare Access sent a valid token for an allowed
+	// email. The password login keeps working.
+	CloudflareAccess cfaccess.Config `toml:"cloudflare_access"`
 }
 
 type MCPConfig struct {

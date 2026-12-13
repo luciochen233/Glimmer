@@ -33,6 +33,17 @@ username = "admin"
 password_hash = ""
 session_hours = 24
 
+# Optional: sign in to /admin through Cloudflare Access, without the password
+# form. When /admin is behind an Access application, Cloudflare sends a signed
+# token (Cf-Access-Jwt-Assertion); if it is valid for this application and one
+# of these emails, the visitor gets an admin session. The token is verified
+# against the team's keys, so nothing has to trust the reverse proxy. The
+# password login keeps working. Leave out (or leave emails empty) to disable.
+# [admin.cloudflare_access]
+# team_domain = "yourteam.cloudflareaccess.com"
+# aud = "Application Audience (AUD) tag of the Access application on /admin"
+# emails = ["you@example.com"]
+
 [mcp]
 enabled = false
 # The administrator's key: authenticates POST /mcp and the REST link API

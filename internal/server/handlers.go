@@ -307,6 +307,10 @@ func (s *Server) handleRedirect(w http.ResponseWriter, r *http.Request) {
 // Admin handlers
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if s.accessSignIn(w, r) {
+		http.Redirect(w, r, "/admin", http.StatusSeeOther)
+		return
+	}
 	renderTemplate(w, "admin_login.html", pageData{BaseURL: s.baseURL(), CSRFToken: s.csrfToken(w, r)})
 }
 
