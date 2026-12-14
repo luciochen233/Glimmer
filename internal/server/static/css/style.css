@@ -1,53 +1,201 @@
-/* Glimmer CSS Design System
-   Inspired by Solis "Sunlight & Clarity" (Amber, Gold, Cream, Slate)
-   Adapted for Glimmer's URL shortener + pastebin use cases */
+/* Glimmer CSS design system
+   Theme: Lucio (LucioIP v2.1) — graphite at night with one pale beam; paper by day.
+   Dark is the home theme; light follows the OS (prefers-color-scheme) or the
+   switch in the sidebar or header (data-theme on <html>). Fonts are served from /static/fonts. */
 
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap');
+@font-face { font-family: "Bricolage Grotesque"; src: url(../fonts/BricolageGrotesque-SemiBold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Bricolage Grotesque"; src: url(../fonts/BricolageGrotesque-Bold.woff2) format("woff2"); font-weight: 700 800; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url(../fonts/IBMPlexSans-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url(../fonts/IBMPlexSans-Medium.woff2) format("woff2"); font-weight: 500 700; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url(../fonts/IBMPlexMono-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url(../fonts/IBMPlexMono-Medium.woff2) format("woff2"); font-weight: 500 700; font-display: swap; }
 
 :root {
-    --font-sans: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "Source Code Pro", Menlo, Consolas, monospace;
+    /* LucioIP palette */
+    --lucio-graphite: #111114;
+    --lucio-graphite-2: #1A1A1F;
+    --lucio-graphite-3: #26262D;
+    --lucio-paper: #F3F1EC;
+    --lucio-paper-2: #E9E6DF;
+    --lucio-paper-3: #D9D6CD;
+    --lucio-beam: #FFF3CF;
+    --lucio-beam-deep: #5E5238;
+    --lucio-beam-glow: #FFFBF0;
+    --lucio-steel: #8A94A6;
+    --lucio-steel-deep: #3F4B60;
+    --lucio-cinnabar: #C3361F;
+    --lucio-cinnabar-light: #F08A77;
+    --lucio-ash: #666A74;
+    --lucio-ash-dark: #43464F;
+    --lucio-ash-light: #A6A9B3;
+    --lucio-info: #2A58B8;
+    --lucio-info-light: #8FB0F0;
+    --lucio-moss: #2E6B5A;
+    --lucio-moss-light: #7DB8A4;
 
-    /* Warm sunlight colors (Solis palette) */
-    --color-bg-base: #fafaf9;
-    --color-bg-surface: #ffffff;
-    --color-bg-warm: #fef3c7;
-    --color-bg-hover: #fffbeb;
+    --font-display: "Bricolage Grotesque", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    --font-sans: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
 
-    --color-text-main: #1c1917;
-    --color-text-muted: #6b6661;
-    --color-text-light: #a8a29e;
+    --radius-sm: 4px;
+    --radius-md: 8px;
+    --radius-lg: 16px;
 
-    --color-brand-primary: #d97706;
-    --color-brand-hover: #b45309;
-    --color-brand-light: #fef3c7;
-    --color-brand-accent: #f59e0b;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
 
-    --color-border: #e7e5e4;
-    --color-border-warm: #fcd34d;
+    /* Dark: the home theme */
+    --color-bg-base: var(--lucio-graphite);
+    --color-bg-surface: var(--lucio-graphite-2);
+    --color-bg-warm: var(--lucio-graphite-3);
+    --color-bg-hover: rgba(255, 243, 207, 0.04);
 
-    /* Semantic colors */
-    --color-success: #10b981;
-    --color-success-bg: #d1fae5;
-    --color-success-text: #065f46;
-    --color-danger: #ef4444;
-    --color-danger-bg: #fee2e2;
-    --color-danger-border: #fca5a5;
-    --color-danger-text: #b91c1c;
-    --color-danger-text-hover: #991b1b;
-    --color-warning: #b45309;
-    --color-warning-bg: #fef3c7;
-    --color-warning-text: #92400e;
-    --color-info: #1e40af;
-    --color-info-bg: #dbeafe;
+    --color-text-main: var(--lucio-paper);
+    --color-text-muted: var(--lucio-ash-light);
+    --color-text-light: #7C808A;
 
-    --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-    --shadow-md: 0 4px 6px -1px rgba(217, 119, 6, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
-    --shadow-lg: 0 10px 15px -3px rgba(217, 119, 6, 0.08), 0 4px 6px -2px rgba(0, 0, 0, 0.03);
+    --color-brand-primary: var(--lucio-beam);       /* links, active marks, accents */
+    --color-brand-hover: var(--lucio-beam-glow);
+    --color-brand-light: rgba(255, 243, 207, 0.08); /* accent wash behind active things */
+    --color-brand-accent: var(--lucio-beam);
+    --color-eyebrow: var(--lucio-ash-light);
 
-    --radius-sm: 6px;
-    --radius-md: 12px;
-    --radius-lg: 18px;
+    --color-border: var(--lucio-graphite-3);
+    --color-border-warm: rgba(255, 243, 207, 0.30);
+
+    --btn-primary-bg: var(--lucio-beam);
+    --btn-primary-fg: var(--lucio-graphite);
+    --btn-primary-bg-hover: var(--lucio-beam-glow);
+
+    --color-success: var(--lucio-moss-light);
+    --color-success-bg: rgba(125, 184, 164, 0.14);
+    --color-info: var(--lucio-info-light);
+    --color-info-bg: rgba(143, 176, 240, 0.14);
+    --color-danger: var(--lucio-cinnabar-light);
+    --color-danger-bg: rgba(240, 138, 119, 0.12);
+    --color-danger-border: rgba(240, 138, 119, 0.40);
+    --color-warning: var(--lucio-beam);
+    --color-warning-bg: rgba(255, 243, 207, 0.10);
+    --color-warning-border: rgba(255, 243, 207, 0.30);
+
+    --color-success-text: var(--color-success);
+    --color-danger-text: var(--color-danger);
+    --color-danger-text-hover: var(--color-danger);
+    --color-warning-text: var(--color-warning);
+    --color-neutral-bg: rgba(166, 169, 179, 0.12);
+    --color-neutral-text: var(--color-text-muted);
+
+    --color-overlay: rgba(0, 0, 0, 0.6);
+    --logo-ray: var(--lucio-beam);
+    --shaft: rgba(255, 243, 207, 0.20);
+
+    /* Borders rather than shadows on dark; light leaks out on hover and focus */
+    --shadow-sm: none;
+    --shadow-md: none;
+    --shadow-lg: 0 0 0 1px rgba(255, 243, 207, 0.30), 0 8px 32px -8px rgba(255, 243, 207, 0.35);
+    --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, 0.7);
+    --focus-ring: 0 0 0 3px rgba(255, 243, 207, 0.18);
+
+    color-scheme: dark;
+}
+
+/* Light: the daytime version. Kept in three places on purpose (OS preference,
+   explicit switch, print) so no browser feature newer than custom properties is needed. */
+@media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+        --color-bg-base: var(--lucio-paper);
+        --color-bg-surface: #FBFAF6;
+        --color-bg-warm: var(--lucio-paper-2);
+        --color-bg-hover: rgba(94, 82, 56, 0.05);
+        --color-text-main: var(--lucio-graphite);
+        --color-text-muted: var(--lucio-ash);
+        --color-text-light: #8B8E98;
+        --color-brand-primary: var(--lucio-steel-deep);
+        --color-brand-hover: var(--lucio-graphite);
+        --color-brand-light: rgba(94, 82, 56, 0.09);
+        --color-brand-accent: var(--lucio-beam-deep);
+        --color-eyebrow: var(--lucio-beam-deep);
+        --color-border: var(--lucio-paper-3);
+        --color-border-warm: rgba(94, 82, 56, 0.40);
+        --btn-primary-bg: var(--lucio-graphite);
+        --btn-primary-fg: var(--lucio-paper);
+        --btn-primary-bg-hover: var(--lucio-graphite-3);
+        --color-success: var(--lucio-moss);
+        --color-success-bg: rgba(46, 107, 90, 0.12);
+        --color-info: var(--lucio-info);
+        --color-info-bg: rgba(42, 88, 184, 0.10);
+        --color-danger: var(--lucio-cinnabar);
+        --color-danger-bg: rgba(195, 54, 31, 0.09);
+        --color-danger-border: rgba(195, 54, 31, 0.35);
+        --color-warning: var(--lucio-beam-deep);
+        --color-warning-bg: rgba(94, 82, 56, 0.10);
+        --color-warning-border: rgba(94, 82, 56, 0.30);
+        --color-overlay: rgba(17, 17, 20, 0.45);
+        --logo-ray: currentColor;
+        --shaft: transparent;
+        --shadow-sm: none;
+        --shadow-md: 0 1px 2px rgba(17, 17, 20, 0.05);
+        --shadow-lg: 0 1px 2px rgba(17, 17, 20, 0.08), 0 8px 24px -12px rgba(17, 17, 20, 0.25);
+        --shadow-pop: 0 16px 40px -16px rgba(17, 17, 20, 0.35);
+        --focus-ring: 0 0 0 3px rgba(63, 75, 96, 0.18);
+        color-scheme: light;
+    }
+}
+:root[data-theme="light"] {
+    --color-bg-base: var(--lucio-paper);
+    --color-bg-surface: #FBFAF6;
+    --color-bg-warm: var(--lucio-paper-2);
+    --color-bg-hover: rgba(94, 82, 56, 0.05);
+    --color-text-main: var(--lucio-graphite);
+    --color-text-muted: var(--lucio-ash);
+    --color-text-light: #8B8E98;
+    --color-brand-primary: var(--lucio-steel-deep);
+    --color-brand-hover: var(--lucio-graphite);
+    --color-brand-light: rgba(94, 82, 56, 0.09);
+    --color-brand-accent: var(--lucio-beam-deep);
+    --color-eyebrow: var(--lucio-beam-deep);
+    --color-border: var(--lucio-paper-3);
+    --color-border-warm: rgba(94, 82, 56, 0.40);
+    --btn-primary-bg: var(--lucio-graphite);
+    --btn-primary-fg: var(--lucio-paper);
+    --btn-primary-bg-hover: var(--lucio-graphite-3);
+    --color-success: var(--lucio-moss);
+    --color-success-bg: rgba(46, 107, 90, 0.12);
+    --color-info: var(--lucio-info);
+    --color-info-bg: rgba(42, 88, 184, 0.10);
+    --color-danger: var(--lucio-cinnabar);
+    --color-danger-bg: rgba(195, 54, 31, 0.09);
+    --color-danger-border: rgba(195, 54, 31, 0.35);
+    --color-warning: var(--lucio-beam-deep);
+    --color-warning-bg: rgba(94, 82, 56, 0.10);
+    --color-warning-border: rgba(94, 82, 56, 0.30);
+    --color-overlay: rgba(17, 17, 20, 0.45);
+    --logo-ray: currentColor;
+    --shaft: transparent;
+    --shadow-sm: none;
+    --shadow-md: 0 1px 2px rgba(17, 17, 20, 0.05);
+    --shadow-lg: 0 1px 2px rgba(17, 17, 20, 0.08), 0 8px 24px -12px rgba(17, 17, 20, 0.25);
+    --shadow-pop: 0 16px 40px -16px rgba(17, 17, 20, 0.35);
+    --focus-ring: 0 0 0 3px rgba(63, 75, 96, 0.18);
+    color-scheme: light;
+}
+@media print {
+    :root, :root[data-theme="dark"] {
+        --color-bg-base: #fff;
+        --color-bg-surface: #fff;
+        --color-bg-warm: #fff;
+        --color-text-main: #000;
+        --color-text-muted: #333;
+        --color-text-light: #555;
+        --color-brand-primary: #000;
+        --color-border: #999;
+        --shaft: transparent;
+        --shadow-sm: none; --shadow-md: none; --shadow-lg: none;
+        color-scheme: light;
+    }
+}
+
+html, body {
+    height: 100%;
 }
 
 * {
@@ -56,42 +204,56 @@
     padding: 0;
 }
 
-html, body {
-    height: 100%;
-}
-
 body {
     font-family: var(--font-sans);
     background-color: var(--color-bg-base);
     color: var(--color-text-main);
     line-height: 1.5;
+    font-size: 16px;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+    position: relative;
+    isolation: isolate;
 }
 
-a {
-    color: var(--color-brand-primary);
-    text-decoration: none;
-    transition: color 0.2s ease;
+/* The one light source: a shaft from the top-right corner, dark theme only. */
+body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: -1;
+    pointer-events: none;
+    width: min(1200px, 100vw);
+    height: 600px;
+    background: conic-gradient(from 0deg at 100% 0%, transparent 236deg, var(--shaft) 247deg, transparent 266deg);
+    -webkit-mask-image: radial-gradient(1340px circle at 100% 0%, #000 8%, transparent 84%);
+    mask-image: radial-gradient(1340px circle at 100% 0%, #000 8%, transparent 84%);
+    opacity: 0;
+    animation: lightOn 900ms cubic-bezier(0.16, 1, 0.3, 1) 150ms forwards;
+}
+@keyframes lightOn { to { opacity: 1; } }
+
+h1, h2, h3, .brand-name, .card-title, .stats-value {
+    font-family: var(--font-display);
 }
 
-a:hover {
-    color: var(--color-brand-hover);
+a { color: var(--color-brand-primary); }
+::selection { background: var(--lucio-beam); color: var(--lucio-graphite); }
+:focus-visible { outline: 2px solid var(--color-brand-accent); outline-offset: 2px; }
+code, pre, .mono { font-family: var(--font-mono); }
+input, button, select, textarea { font-family: inherit; }
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; animation-delay: 0ms !important; }
 }
+@media print { body::before { display: none; } }
 
 h1, h2, h3, h4, h5, h6 {
     color: var(--color-text-main);
     font-weight: 700;
     letter-spacing: -0.02em;
-}
-
-code, pre, .mono {
-    font-family: var(--font-mono);
-}
-
-input, button, select, textarea {
-    font-family: var(--font-sans);
 }
 
 /* ==========================================================================
@@ -126,27 +288,19 @@ input, button, select, textarea {
 }
 
 .brand-logo {
-    width: 38px;
-    height: 38px;
-    background: linear-gradient(135deg, var(--color-brand-accent), var(--color-brand-primary));
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: white;
-    font-weight: 700;
-    font-size: 1.25rem;
-    box-shadow: 0 4px 10px rgba(217, 119, 6, 0.25);
+    width: 32px;
+    height: 32px;
+    flex: none;
+    display: block;
+    color: var(--color-text-main);
 }
+.brand-logo .ray { fill: var(--logo-ray); }
 
 .brand-name {
     font-size: 1.35rem;
     font-weight: 700;
     letter-spacing: -0.02em;
-    background: linear-gradient(to right, var(--color-brand-primary), var(--color-text-main));
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
+    color: var(--color-text-main);
 }
 
 .nav-list {
@@ -172,7 +326,7 @@ input, button, select, textarea {
 
 .nav-link:hover {
     color: var(--color-brand-primary);
-    background-color: #fefaf0;
+    background-color: var(--color-bg-hover);
 }
 
 .nav-item.active .nav-link {
@@ -296,15 +450,13 @@ input, button, select, textarea {
 }
 
 .btn-primary {
-    background-color: var(--color-brand-primary);
-    color: white;
-    box-shadow: 0 2px 4px rgba(217, 119, 6, 0.15);
+    background-color: var(--btn-primary-bg);
+    color: var(--btn-primary-fg);
 }
 
 .btn-primary:hover {
-    background-color: var(--color-brand-hover);
-    color: white;
-    box-shadow: 0 4px 8px rgba(217, 119, 6, 0.25);
+    background-color: var(--btn-primary-bg-hover);
+    color: var(--btn-primary-fg);
 }
 
 .btn-secondary {
@@ -326,7 +478,8 @@ input, button, select, textarea {
 }
 
 .btn-danger:hover {
-    background-color: #fecaca;
+    background-color: var(--color-danger-bg);
+    border-color: var(--color-danger);
     color: var(--color-danger-text-hover);
 }
 
@@ -480,7 +633,7 @@ select:focus,
 textarea:focus {
     outline: none;
     border-color: var(--color-brand-primary);
-    box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.15);
+    box-shadow: var(--focus-ring);
 }
 
 textarea {
@@ -630,7 +783,7 @@ fieldset label {
     font-size: 0.75rem;
     font-weight: 600;
     border-radius: 4px;
-    border: 1px solid rgba(0, 0, 0, 0.05);
+    border: 1px solid var(--color-border);
     background-color: var(--color-bg-base);
     color: var(--color-text-main);
     text-transform: uppercase;
@@ -653,15 +806,15 @@ fieldset label {
 }
 
 .badge-hidden {
-    background-color: #f3f4f6;
-    color: #374151;
+    background-color: var(--color-neutral-bg);
+    color: var(--color-neutral-text);
 }
 
 .ext-chip {
     display: inline-block;
     padding: 0.15rem 0.5rem;
-    background-color: var(--color-text-main);
-    color: white;
+    background-color: var(--color-bg-warm);
+    color: var(--color-text-main);
     font-family: var(--font-mono);
     font-size: 0.7rem;
     font-weight: 600;
@@ -699,7 +852,7 @@ fieldset label {
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(135deg, transparent 60%, rgba(217, 119, 6, 0.04) 100%);
+    background: linear-gradient(135deg, transparent 60%, var(--color-bg-hover) 100%);
     pointer-events: none;
 }
 
@@ -1449,7 +1602,7 @@ fieldset label {
 .paste-body a {
     color: var(--color-brand-primary);
     text-decoration: underline;
-    text-decoration-color: rgba(217, 119, 6, 0.4);
+    text-decoration-color: var(--color-border-warm);
     text-underline-offset: 2px;
 }
 
@@ -1545,7 +1698,7 @@ fieldset label {
     position: fixed;
     inset: 0;
     z-index: 9999;
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--color-overlay);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
     justify-content: center;
@@ -1563,7 +1716,8 @@ fieldset label {
     padding: 2.5rem 2rem 2rem;
     max-width: 380px;
     width: 90%;
-    box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.25);
+    box-shadow: var(--shadow-pop);
+    border: 1px solid var(--color-border);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1668,7 +1822,7 @@ fieldset label {
 }
 
 .preview-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--color-overlay);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
 }
@@ -1704,7 +1858,7 @@ fieldset label {
     flex-grow: 1;
     width: 100%;
     border: none;
-    background: white;
+    background: var(--color-bg-base);
 }
 
 /* Generic dialog styling for resize modal */
@@ -1718,7 +1872,7 @@ dialog {
 }
 
 dialog::backdrop {
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--color-overlay);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
 }
@@ -1873,3 +2027,70 @@ dialog article > header button[aria-label="Close"]:hover {
         grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     }
 }
+
+/* ==========================================================================
+   Lucio theme: finishing rules
+   ========================================================================== */
+
+.sidebar,
+.public-header {
+    background-color: color-mix(in srgb, var(--color-bg-surface) 82%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+
+.btn { font-weight: 500; border-radius: var(--radius-md); transition: background-color 120ms var(--ease), border-color 120ms var(--ease), box-shadow 120ms var(--ease), color 120ms var(--ease); }
+.form-label { font-weight: 500; }
+.nav-link:hover svg { transform: none; }
+
+.form-control,
+input[type="text"],
+input[type="url"],
+input[type="email"],
+input[type="password"],
+input[type="number"],
+input[type="search"],
+select,
+textarea {
+    background-color: var(--color-bg-base);
+}
+
+/* Small labels are set in mono, like the rest of the Lucio sites. */
+th, .tag-pill, .ext-chip, .stats-label {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    letter-spacing: 0.06em;
+}
+.badge-format { color: var(--color-text-main); }
+
+/* The QR code itself always sits on white so scanners can read it. */
+.qr-modal-image { background: #fff; }
+
+.login-card, dialog, .preview-dialog { box-shadow: var(--shadow-pop); border: 1px solid var(--color-border); }
+
+.theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.25rem;
+    background: none;
+    border: none;
+    color: var(--color-text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+.theme-toggle:hover { color: var(--color-text-main); }
+.theme-toggle svg { width: 16px; height: 16px; }
+.theme-toggle .theme-icon-light { display: none; }
+@media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) .theme-toggle .theme-icon-dark { display: none; }
+    :root:not([data-theme="dark"]) .theme-toggle .theme-icon-light { display: block; }
+}
+:root[data-theme="light"] .theme-toggle .theme-icon-dark { display: none; }
+:root[data-theme="light"] .theme-toggle .theme-icon-light { display: block; }
+.public-header-actions { display: flex; align-items: center; gap: 0.75rem; }
+.data-table td a.btn-primary { color: var(--btn-primary-fg); }

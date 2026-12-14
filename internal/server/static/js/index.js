@@ -104,8 +104,8 @@
         return px;
     }
 
-    var FONT_SANS = 'Outfit, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
-    var FONT_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+    var FONT_SANS = '"Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
+    var FONT_MONO = '"IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 
     function drawShareImage(img, name, url) {
         var W = 2520, H = 1080; // 21:9
@@ -114,8 +114,8 @@
         canvas.height = H;
         var ctx = canvas.getContext('2d');
 
-        // Cream background matching the design system.
-        ctx.fillStyle = '#fafaf9';
+        // Paper background (Lucio light), so the image prints and scans well.
+        ctx.fillStyle = '#F3F1EC';
         ctx.fillRect(0, 0, W, H);
 
         // Left: white card holding the QR code.
@@ -144,13 +144,13 @@
         var blockH = barH + barGap + nameLines.length * nameLH + urlGap + urlLH;
         var y = (H - blockH) / 2;
 
-        ctx.fillStyle = '#d97706';
+        ctx.fillStyle = '#5E5238';
         roundRect(ctx, tx, y, 128, barH, 7);
         ctx.fill();
         y += barH + barGap;
 
         ctx.textBaseline = 'top';
-        ctx.fillStyle = '#1c1917';
+        ctx.fillStyle = '#111114';
         ctx.font = nameFont;
         for (var i = 0; i < nameLines.length; i++) {
             ctx.fillText(nameLines[i], tx, y);
@@ -158,7 +158,7 @@
         }
 
         y += urlGap;
-        ctx.fillStyle = '#d97706';
+        ctx.fillStyle = '#3F4B60';
         ctx.font = urlFont;
         ctx.fillText(url, tx, y);
 
@@ -169,8 +169,8 @@
     function preloadFonts(cb) {
         if (!(document.fonts && document.fonts.load)) { cb(); return; }
         Promise.all([
-            document.fonts.load('700 84px Outfit'),
-            document.fonts.load('500 58px Outfit')
+            document.fonts.load('700 84px "Bricolage Grotesque"'),
+            document.fonts.load('500 58px "IBM Plex Mono"')
         ]).then(cb, cb);
     }
 

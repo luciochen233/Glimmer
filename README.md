@@ -89,7 +89,7 @@ glimmer/
         ├── handlers.go             # All request handlers; template rendering helpers
         ├── middleware.go           # requireAuth, requireCSRF, sessionStore; aliases into internal/httpguard
         ├── static/
-        │   ├── css/style.css            # Custom design system (amber/cream, Outfit)
+        │   ├── css/style.css            # Design system (Lucio theme, dark and light)
         │   ├── js/                      # Per-page scripts (CSP blocks inline JS); base.js + upload.js shared
         │   └── upload.js                # Shared client-side upload helper (window.GlimmerUpload)
         └── templates/
