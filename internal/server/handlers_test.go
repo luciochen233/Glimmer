@@ -43,14 +43,12 @@ func webTestServer(t *testing.T, mutate func(*config.Config)) *Server {
 		mutate(cfg)
 	}
 	return &Server{
-		cfg:           cfg,
-		db:            database,
-		sessions:      newSessionStore(database, time.Hour),
-		limiter:       newRateLimiter(0),
-		authLimiter:   newRateLimiter(0),
-		pwGate:     httpguard.NewPasswordGate(1),
-		globalLimiter: newGlobalRateLimiter(10, 10),
-		tokenLimiter:  newRateLimiter(0),
+		cfg:          cfg,
+		db:           database,
+		sessions:     newSessionStore(database, time.Hour),
+		authLimiter:  newRateLimiter(0),
+		pwGate:       httpguard.NewPasswordGate(1),
+		tokenLimiter: newRateLimiter(0),
 	}
 }
 
@@ -234,6 +232,8 @@ func TestShortenRedirectsToSlugLanding(t *testing.T) {
 	form := url.Values{"url": {"https://example.com/prg-test"}}
 	req := httptest.NewRequest(http.MethodPost, "/shorten", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	admin := sessionCookie(t, s)
+	req.AddCookie(admin)
 	rec := httptest.NewRecorder()
 	s.handleShorten(rec, req)
 
@@ -248,6 +248,7 @@ func TestShortenRedirectsToSlugLanding(t *testing.T) {
 	// The landing page must render the result card for that slug.
 	slug := strings.TrimPrefix(loc, "/?slug=")
 	req2 := httptest.NewRequest(http.MethodGet, loc, nil)
+	req2.AddCookie(admin)
 	rec2 := httptest.NewRecorder()
 	s.handleIndex(rec2, req2)
 	if rec2.Code != http.StatusOK {
@@ -346,8 +347,8 @@ func bombPNGHeader(width, height uint32) []byte {
 	ihdr := make([]byte, 13)
 	binary.BigEndian.PutUint32(ihdr[0:4], width)
 	binary.BigEndian.PutUint32(ihdr[4:8], height)
-	ihdr[8] = 8  // bit depth
-	ihdr[9] = 6  // color type RGBA
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 6 // color type RGBA
 	chunk := append([]byte("IHDR"), ihdr...)
 	binary.Write(&buf, binary.BigEndian, uint32(13))
 	buf.Write(chunk)
@@ -402,5 +403,56 @@ func TestThumbRouteRefusesBombViaFallback(t *testing.T) {
 	}
 	if _, err := os.Stat(s.thumbPath(name)); !os.IsNotExist(err) {
 		t.Fatal("no thumbnail may be generated for an oversized image")
+	}
+}
+
+// ---- No public shortening ----
+
+func TestShortenNeedsSignIn(t *testing.T) {
+	s := webTestServer(t, nil)
+	route := s.requireAuth(s.requireCSRF(s.handleShorten))
+
+	form := url.Values{"url": {"https://example.com/anonymous"}}
+	req := httptest.NewRequest(http.MethodPost, "/shorten", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	route(rec, req)
+
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/login" {
+		t.Fatalf("anonymous shorten: got %d to %q, want 303 to /admin/login", rec.Code, rec.Header().Get("Location"))
+	}
+	if _, err := s.db.GetByURL("https://example.com/anonymous"); err == nil {
+		t.Fatal("anonymous shorten created a link")
+	}
+}
+
+func TestHomeForVisitorsHasNoShortenForm(t *testing.T) {
+	s := webTestServer(t, nil)
+	if _, err := s.db.Create("abc", "https://example.com/private-target", "admin"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, target := range []string{"/", "/?slug=abc"} {
+		rec := httptest.NewRecorder()
+		s.handleIndex(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, "home-hero") {
+			t.Fatalf("%s: visitor should get the readme page, got %d", target, rec.Code)
+		}
+		if strings.Contains(body, `action="/shorten"`) {
+			t.Fatalf("%s: visitor page must not carry the shorten form", target)
+		}
+		if strings.Contains(body, "private-target") {
+			t.Fatalf("%s: visitor page must not reveal a link's destination", target)
+		}
+	}
+
+	// Signed in, the same address is the shorten form.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(sessionCookie(t, s))
+	rec := httptest.NewRecorder()
+	s.handleIndex(rec, req)
+	if !strings.Contains(rec.Body.String(), `action="/shorten"`) {
+		t.Fatal("signed-in home should show the shorten form")
 	}
 }

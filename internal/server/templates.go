@@ -22,6 +22,7 @@ func initTemplates() {
 	// Each gets its own parsed template set so their {{define "content"}} blocks don't collide.
 	layoutPages := []string{
 		"index.html",
+		"home.html",
 		"admin.html",
 		"admin_edit.html",
 		"admin_bin.html",
@@ -61,9 +62,9 @@ func renderTemplate(w io.Writer, name string, data any) error {
 	// Layout pages render via the base template (which calls {{template "content" .}}).
 	// Standalone pages render by their own filename.
 	standalone := map[string]bool{
-		"admin_login.html":     true,
-		"404.html":             true,
-		"bin_view_embed.html":  true,
+		"admin_login.html":    true,
+		"404.html":            true,
+		"bin_view_embed.html": true,
 	}
 	if standalone[name] {
 		return t.ExecuteTemplate(w, name, data)

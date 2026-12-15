@@ -1,0 +1,83 @@
+{{define "title"}}Glimmer — short links, pastes and uploads{{end}}
+{{define "content"}}
+<article class="home">
+
+    <section class="home-hero">
+        <p class="home-eyebrow">Private instance · sign-in to create</p>
+        <h1 class="home-title">A small light<br>for long links.</h1>
+        <p class="home-lede">
+            Glimmer is a self-hosted URL shortener, pastebin and upload shelf in one Go binary.
+            This copy runs one person's links: short links and shared pastes open for everyone,
+            creating them needs a sign-in.
+        </p>
+        <div class="home-actions">
+            <a href="/admin" class="btn btn-primary btn-lg">Sign in</a>
+            <a href="https://github.com/luciochen233/Glimmer" class="btn btn-secondary btn-lg" rel="noopener">Source on GitHub</a>
+        </div>
+    </section>
+
+    <section class="home-demo" aria-label="What a short link does">
+        <div class="home-demo-bar"><span></span><span></span><span></span><em>one request, one redirect</em></div>
+<pre class="home-demo-body"><span class="home-prompt">$</span> curl -sI {{.BaseURL}}/<b>abc</b>
+HTTP/2 <b>301</b>
+location: https://example.com/a/very/long/address?with=parameters</pre>
+    </section>
+
+    <section class="home-section">
+        <h2 class="home-h2"><span>01</span> What it does</h2>
+        <div class="home-grid">
+            <div class="home-feature">
+                <h3>Short links</h3>
+                <p>Short random slugs or a name of your choosing, click counts, and a QR code for every link.</p>
+            </div>
+            <div class="home-feature">
+                <h3>Pastes</h3>
+                <p>Markdown or plain text at <code>/bin/name</code>, open to all or locked behind an access token.</p>
+            </div>
+            <div class="home-feature">
+                <h3>Uploads</h3>
+                <p>Images and files with thumbnails and in-place resizing, ready to embed in a paste.</p>
+            </div>
+            <div class="home-feature">
+                <h3>Share cards</h3>
+                <p>A print-ready image with the QR code, a name and the short link, drawn in the browser.</p>
+            </div>
+            <div class="home-feature">
+                <h3>REST API</h3>
+                <p>Per-application keys on <code>/api/links</code>, so scripts and other services can manage their own links.</p>
+            </div>
+            <div class="home-feature">
+                <h3>MCP server</h3>
+                <p>Links, pastes and uploads as tools for AI agents, by key or by OAuth sign-in.</p>
+            </div>
+        </div>
+    </section>
+
+    <section class="home-section">
+        <h2 class="home-h2"><span>02</span> How it is built</h2>
+        <dl class="home-specs">
+            <div><dt>Runtime</dt><dd>One static Go binary. No CGo, no Node, no containers.</dd></div>
+            <div><dt>Storage</dt><dd>A single SQLite file and a folder of uploads.</dd></div>
+            <div><dt>Footprint</dt><dd>Written for a Raspberry Pi Zero: 512 MB of RAM, one core.</dd></div>
+            <div><dt>Front end</dt><dd>Server-rendered pages, hand-written CSS, a little plain JavaScript.</dd></div>
+            <div><dt>Hardening</dt><dd>Strict CSP, CSRF tokens, rate limits, bcrypt, hashed sessions.</dd></div>
+            <div><dt>Licence</dt><dd>MIT. Take it and run your own.</dd></div>
+        </dl>
+    </section>
+
+    <section class="home-section">
+        <h2 class="home-h2"><span>03</span> Run your own</h2>
+<pre class="home-code">git clone https://github.com/luciochen233/Glimmer
+cd Glimmer
+cp config.example.toml config.toml
+make build-linux &amp;&amp; ./glimmer</pre>
+        <p class="home-note">The <a href="https://github.com/luciochen233/Glimmer#readme" rel="noopener">README</a> covers configuration, the systemd unit, nginx and the API.</p>
+    </section>
+
+    <footer class="home-footer">
+        <span>Glimmer</span>
+        <span>Public shortening is switched off on this instance.</span>
+    </footer>
+
+</article>
+{{end}}

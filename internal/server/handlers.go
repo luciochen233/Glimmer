@@ -148,6 +148,13 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	d := pageData{BaseURL: s.baseURL(), LoggedIn: s.isLoggedIn(r), CSRFToken: s.csrfToken(w, r)}
+	// Creating links needs a sign-in. A visitor gets the readme page, and
+	// never the form or a ?slug= result card.
+	if !d.LoggedIn {
+		renderTemplate(w, "home.html", d)
+		return
+	}
+	d.ActiveNav = "shorten"
 	// PRG landing: POST /shorten redirects here with ?slug=... so a refresh
 	// never re-submits the form. Unknown slugs render the plain page.
 	if sl := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("slug"))); sl != "" {
@@ -172,17 +179,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// handleShorten creates a short link from the form on the signed-in home
+// page. The route is behind requireAuth: there is no anonymous shortening.
 func (s *Server) handleShorten(w http.ResponseWriter, r *http.Request) {
-	if !s.isLoggedIn(r) {
-		ip := s.clientIP(r)
-		// Per-IP cap slows a single attacker; globalLimiter is the server-wide
-		// ceiling that a distributed flood cannot exceed. Admin bypasses both.
-		if !s.limiter.Allow(ip) || !s.globalLimiter.Allow() {
-			s.renderIndex(w, r, "Too many requests. Please wait a moment.", "", "")
-			return
-		}
-	}
-
 	rawURL := strings.TrimSpace(r.FormValue("url"))
 	customSlug := strings.TrimSpace(r.FormValue("slug"))
 
@@ -203,13 +202,6 @@ func (s *Server) handleShorten(w http.ResponseWriter, r *http.Request) {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		s.renderIndex(w, r, "Invalid URL", "", "")
 		return
-	}
-
-	isAdmin := s.isLoggedIn(r)
-
-	// Only admin can use custom slugs
-	if customSlug != "" && !isAdmin {
-		customSlug = ""
 	}
 
 	var finalSlug string
@@ -244,12 +236,7 @@ func (s *Server) handleShorten(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	createdBy := "anonymous"
-	if isAdmin {
-		createdBy = "admin"
-	}
-
-	if _, err := s.db.Create(finalSlug, rawURL, createdBy); err != nil {
+	if _, err := s.db.Create(finalSlug, rawURL, "admin"); err != nil {
 		s.renderIndex(w, r, "Failed to create link", "", "")
 		return
 	}
@@ -270,7 +257,8 @@ func (s *Server) renderIndex(w http.ResponseWriter, r *http.Request, errMsg, sho
 		ShortURL:    shortURL,
 		OriginalURL: originalURL,
 		QRSVG:       qrsvg,
-		LoggedIn:    s.isLoggedIn(r),
+		LoggedIn:    true, // only reached behind requireAuth
+		ActiveNav:   "shorten",
 		CSRFToken:   s.csrfToken(w, r),
 	})
 }

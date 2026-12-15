@@ -7,7 +7,7 @@ A lightweight, single-binary URL shortener and pastebin built in Go. Hosted on [
 ## Features
 
 ### URL Shortener
-- **Public:** Anyone can shorten a URL — no account required
+- **Sign-in only:** Creating a link needs the admin session (or an API/MCP key). A visitor to `/` gets a readme page about Glimmer; existing short links redirect for everyone
 - **Auto-scheme:** Submitting `google.com` automatically becomes `https://google.com`
 - **Deduplication:** Submitting the same URL a second time returns the existing short link
 - **POST-Redirect-GET:** Creating a link 303-redirects to `/?slug=...` — refreshing the result page never prompts to re-submit the form, and the result URL is bookmarkable
@@ -16,7 +16,6 @@ A lightweight, single-binary URL shortener and pastebin built in Go. Hosted on [
 - **Generate/Save Image:** One click composites a 21:9 (2520×1080) PNG — QR on the left, share name and short link (always one line) on the right — entirely client-side via canvas, previews it with a print animation, then downloads as `qr-<slug>.png`
 - **Local history:** Shortened links are kept in the browser's localStorage (up to 100, per-device). Previous links appear below the form as collapsed two-line boxes (truncated original URL + short link); click to expand back into the full share card and regenerate the image. Stored QR SVGs are re-validated before re-injection
 - **Click tracking:** Every redirect increments the click counter
-- **IP rate limiting:** Anonymous users limited to 1 short link per second; admin is never limited
 - **Short slugs:** 3-character base-36 auto-generated (`a-z`, `0-9`); up to 64 characters for custom (admin only)
 
 ### Admin Dashboard
@@ -24,10 +23,10 @@ A lightweight, single-binary URL shortener and pastebin built in Go. Hosted on [
 - **Dark UI** throughout all admin pages (login, dashboard, edit forms, pastes)
 - **Stats bar:** live counts of My Links, Anonymous Links, and Quick Links at a glance
 - **My Links** card: links the admin created, with edit/delete/QR and click counts
-- **Anonymous Links** card: links created by unauthenticated users, also manageable
+- **Anonymous Links** card: links created without a sign-in, from when shortening was public; also manageable
 - **Quick Links tile grid:** Top 20 most-clicked admin links displayed as tiles with favicon, destination hostname, and click count; one click to open
 - **Pastes list:** format and token-status badges; empty states with guidance
-- Create links with custom slugs (blocked for anonymous users)
+- Create links with custom slugs
 - Edit slug and destination URL
 
 ### Pastebin
@@ -93,7 +92,8 @@ glimmer/
         │   ├── js/                      # Per-page scripts (CSP blocks inline JS); base.js + upload.js shared
         │   └── upload.js                # Shared client-side upload helper (window.GlimmerUpload)
         └── templates/
-            ├── index.html          # Public home: shorten form + QR share card + local history
+            ├── index.html          # Signed-in home: shorten form + QR share card + local history
+            ├── home.html           # Visitor home: readme page (no shorten form)
             ├── admin_login.html    # Login form (dark, centered card)
             ├── admin.html          # Admin dashboard: stats bar, tiles, links tables
             ├── admin_edit.html     # Edit a single link
@@ -485,7 +485,7 @@ sudo systemctl status nginx
 
 Proxies (nginx's `$proxy_add_x_forwarded_for`, Cloudflare) *append* to `X-Forwarded-For`; they do not strip what the client sent. Glimmer therefore reads the client IP `proxy_hops` entries from the **right** of the header and ignores everything further left. Set `trust_proxy = true` and `proxy_hops = 1` for a single proxy (nginx alone, or Cloudflare straight to the app), or `proxy_hops = 2` for Cloudflare → nginx → Glimmer. Leave `trust_proxy = false` for direct-to-internet deployments so the header is ignored entirely.
 
-With `trust_proxy = false` behind a proxy, every visitor appears as `127.0.0.1`: the per-IP limits (login, anonymous shorten, paste-token guesses) collapse into one shared bucket that any single client can exhaust for everyone, and the request log is useless. So behind a proxy, always set `trust_proxy = true` with the right `proxy_hops` — and set `host = "127.0.0.1"` in `[server]` so the app cannot be reached around the proxy (where a forged `X-Forwarded-For` would be believed). For Cloudflare → nginx → Glimmer also firewall ports 80/443 to [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), otherwise a client connecting straight to nginx can still forge the second-from-right entry.
+With `trust_proxy = false` behind a proxy, every visitor appears as `127.0.0.1`: the per-IP limits (login, paste-token guesses) collapse into one shared bucket that any single client can exhaust for everyone, and the request log is useless. So behind a proxy, always set `trust_proxy = true` with the right `proxy_hops` — and set `host = "127.0.0.1"` in `[server]` so the app cannot be reached around the proxy (where a forged `X-Forwarded-For` would be believed). For Cloudflare → nginx → Glimmer also firewall ports 80/443 to [Cloudflare's IP ranges](https://www.cloudflare.com/ips/), otherwise a client connecting straight to nginx can still forge the second-from-right entry.
 
 #### Enabling HSTS (HTTP Strict-Transport-Security)
 
@@ -505,8 +505,8 @@ Verify: `curl -I https://luci.ooo` should return a `strict-transport-security` h
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/` | Public | Home / shorten form; `?slug=...` renders a previous result's share card |
-| `POST` | `/shorten` | Public | Create short link; 303-redirects to `/?slug=...` (PRG — no re-submit prompt on refresh) |
+| `GET` | `/` | Public | Visitors: readme page. Signed in: shorten form; `?slug=...` renders a previous result's share card |
+| `POST` | `/shorten` | Admin | Create short link; 303-redirects to `/?slug=...` (PRG — no re-submit prompt on refresh) |
 | `GET` | `/{slug}` | Public | Redirect to destination |
 | `GET` | `/bin/{name}` | Public | View paste |
 | `GET` | `/bin/{name}/{token}` | Public | View token-protected paste |
@@ -618,7 +618,7 @@ max_size_mb  = 50                # Max image upload size in MB; file uploads are
 - **CSRF protection** uses the double-submit cookie pattern. Every admin POST requires a `csrf_token` form field matching the `csrf` cookie value, compared with constant-time equality. On top of that, `crossOriginGuard` (Go's `http.CrossOriginProtection`) rejects any non-GET browser request whose `Sec-Fetch-Site`/`Origin` is not this site — this also covers sibling subdomains, which are same-site and could otherwise plant their own `csrf` cookie. Non-browser clients (curl, MCP, `/api/links`) send neither header and are unaffected.
 - **Sessions** are stored in memory. They are lost when the server restarts (acceptable for single-user use). Session IDs are 32 bytes of `crypto/rand`.
 - **Paste tokens** are 12-character random strings. Token comparison uses `crypto/subtle.ConstantTimeCompare` to prevent timing attacks.
-- **Rate limiting** is 1 short link per second per IP for anonymous users. The rate limiter table is lazily cleaned up at 10,000 entries.
+- **No public shortening.** `POST /shorten` sits behind the admin session; the per-IP rate limits that remain cover login attempts and paste-token guesses.
 
 ---
 

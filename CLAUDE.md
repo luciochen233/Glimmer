@@ -56,7 +56,8 @@ glimmer/
         │   └── upload.js            # Shared client-side upload helper (window.GlimmerUpload)
         └── templates/
             ├── base.html            # Layout wrapper: sidebar (logged in) or public header
-            ├── index.html           # Public: URL shortener form
+            ├── index.html           # Signed-in home: URL shortener form
+            ├── home.html            # Visitor home: readme page (shortening needs a sign-in)
             ├── admin_login.html     # Login (light, centered card)
             ├── admin.html           # Dashboard: stats, tiles, links tables
             ├── admin_edit.html      # Edit a single link

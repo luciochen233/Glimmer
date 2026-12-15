@@ -23,17 +23,15 @@ import (
 )
 
 type Server struct {
-	cfg           *config.Config
-	db            *db.DB
-	sessions      *sessionStore
-	access        *cfaccess.Verifier
+	cfg      *config.Config
+	db       *db.DB
+	sessions *sessionStore
+	access   *cfaccess.Verifier
 	// mcpAccess checks Access tokens on /mcp; nil when not configured.
-	mcpAccess accessChecker
-	limiter       *rateLimiter
-	authLimiter   *rateLimiter
-	pwGate        *httpguard.PasswordGate
-	reqlog        *requestLog
-	globalLimiter *globalRateLimiter
+	mcpAccess   accessChecker
+	authLimiter *rateLimiter
+	pwGate      *httpguard.PasswordGate
+	reqlog      *requestLog
 	// tokenLimiter throttles wrong paste-token guesses per IP. Separate from
 	// authLimiter so a paste viewer cannot influence the login throttle.
 	tokenLimiter *rateLimiter
@@ -50,14 +48,12 @@ func New(cfg *config.Config, database *db.DB) *Server {
 		mcpAccess:   newAccessChecker(cfg.MCP.CloudflareAccess),
 		db:          database,
 		sessions:    newSessionStore(database, ttl),
-		limiter:     newRateLimiter(1 * time.Second),
 		authLimiter: newRateLimiter(1 * time.Second),
 		// At most NumCPU concurrent bcrypt operations, so password checks
 		// cannot peg the CPU on small hardware.
-		pwGate:        httpguard.NewPasswordGate(runtime.NumCPU()),
-		reqlog:        newRequestLog(100),
-		globalLimiter: newGlobalRateLimiter(10, 10), // 10 shortens/sec globally, burst 10; admin bypasses
-		tokenLimiter:  newRateLimiter(1 * time.Second),
+		pwGate:       httpguard.NewPasswordGate(runtime.NumCPU()),
+		reqlog:       newRequestLog(100),
+		tokenLimiter: newRateLimiter(1 * time.Second),
 	}
 }
 
@@ -135,7 +131,8 @@ func (s *Server) Start() error {
 	// Public routes
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
-	mux.HandleFunc("POST /shorten", s.handleShorten)
+	// Creating a link needs a sign-in; visitors only get the readme at /.
+	mux.HandleFunc("POST /shorten", s.requireAuth(s.requireCSRF(s.handleShorten)))
 
 	// Admin auth
 	mux.HandleFunc("GET /admin/login", s.handleLoginPage)
