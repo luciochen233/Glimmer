@@ -57,6 +57,11 @@ type AdminConfig struct {
 type MCPConfig struct {
 	Enabled bool   `toml:"enabled"`
 	APIKey  string `toml:"api_key"`
+	// CloudflareAccess, when set, also lets in a request that Cloudflare
+	// Access has authenticated for the MCP application: this is how OAuth
+	// clients (Access "Managed OAuth") sign in, without the API key. Use an
+	// Access application of its own here, not the one that protects /admin.
+	CloudflareAccess cfaccess.Config `toml:"cloudflare_access"`
 }
 
 // APIConfig lists the applications allowed to use the REST link API

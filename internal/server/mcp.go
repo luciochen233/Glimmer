@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"glimmer/internal/cfaccess"
+
 	"glimmer/internal/db"
 	"glimmer/internal/slug"
 )
@@ -54,7 +56,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// make many requests. Falls back to Basic auth, which is CPU-expensive and
 	// therefore both per-IP rate-limited and routed through the bcrypt gate so
 	// it cannot exhaust the CPU on small hardware.
-	authorized := s.mcpAPIKeyAuth(r)
+	authorized := s.mcpAPIKeyAuth(r) || s.mcpAccessAuth(r)
 	if !authorized {
 		if r.Header.Get("Authorization") != "" {
 			ip := s.clientIP(r)
@@ -124,6 +126,14 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleMCPMethodNotAllowed answers GET/DELETE on /mcp. Glimmer speaks plain
+// request/response JSON over POST and offers no server-sent event stream, which
+// the Streamable HTTP transport signals with 405.
+func (s *Server) handleMCPMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Allow", "POST")
+	writeMCPHTTPError(w, nil, http.StatusMethodNotAllowed, -32000, "Use POST for MCP requests")
+}
+
 // mcpAPIKeyAuth checks the configured API key via constant-time comparison.
 // Returns false (rather than matching) when no API key is configured.
 func (s *Server) mcpAPIKeyAuth(r *http.Request) bool {
@@ -152,6 +162,22 @@ func (s *Server) mcpBasicAuth(r *http.Request) (ok bool, available bool) {
 		return false, false
 	}
 	return userOK && pwOK, true
+}
+
+// mcpAccessAuth reports whether Cloudflare Access vouches for the caller: the
+// request carries an Access token for the MCP application and an allowed
+// email (see [mcp.cloudflare_access]). OAuth clients sign in this way; the
+// token is verified here, so reaching this server without passing through
+// Access gains nothing.
+func (s *Server) mcpAccessAuth(r *http.Request) bool {
+	if s.mcpAccess == nil || r.Header.Get(cfaccess.Header) == "" {
+		return false
+	}
+	if _, err := s.mcpAccess.Email(r); err != nil {
+		log.Printf("mcp cloudflare access sign-in refused from %s: %v", s.clientIP(r), err)
+		return false
+	}
+	return true
 }
 
 func (s *Server) validMCPOrigin(r *http.Request) bool {

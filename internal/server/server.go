@@ -27,6 +27,8 @@ type Server struct {
 	db            *db.DB
 	sessions      *sessionStore
 	access        *cfaccess.Verifier
+	// mcpAccess checks Access tokens on /mcp; nil when not configured.
+	mcpAccess accessChecker
 	limiter       *rateLimiter
 	authLimiter   *rateLimiter
 	pwGate        *httpguard.PasswordGate
@@ -45,6 +47,7 @@ func New(cfg *config.Config, database *db.DB) *Server {
 	return &Server{
 		cfg:         cfg,
 		access:      cfaccess.New(cfg.Admin.CloudflareAccess),
+		mcpAccess:   newAccessChecker(cfg.MCP.CloudflareAccess),
 		db:          database,
 		sessions:    newSessionStore(database, ttl),
 		limiter:     newRateLimiter(1 * time.Second),
@@ -163,6 +166,8 @@ func (s *Server) Start() error {
 
 	if s.cfg.MCP.Enabled {
 		mux.HandleFunc("POST /mcp", s.handleMCP)
+		mux.HandleFunc("GET /mcp", s.handleMCPMethodNotAllowed)
+		mux.HandleFunc("DELETE /mcp", s.handleMCPMethodNotAllowed)
 	}
 
 	// REST link API for agents and other applications. Registered only when at
