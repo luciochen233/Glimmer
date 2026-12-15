@@ -194,6 +194,8 @@ api_key = "replace-with-a-long-random-token"
 
 MCP clients can authenticate with `Authorization: Bearer <api_key>` or `X-API-Key: <api_key>`. Basic auth using the configured admin username and password is also accepted. The endpoint exposes tools for listing, creating, updating, and deleting links and pastes, plus listing and deleting upload metadata/files.
 
+**OAuth clients (Cloudflare Access).** Clients that can only sign in with OAuth, such as Claude's custom connectors, cannot send the API key. For those, put `/mcp` behind a Cloudflare Access application of its own with Managed OAuth turned on (a separate hostname that proxies to this server works well and leaves key-based clients on the main address alone), and set `[mcp.cloudflare_access]` (`team_domain`, `aud`, `emails`). A request that Access authenticated for that application and an allowed email is accepted without the key. The token is verified by this server against the team's signing keys, so a request that reaches the server without passing through Access gains nothing.
+
 ### REST API for agents and applications
 
 `/api/links` lets an agent or another application create, read, change and delete short links over plain JSON. (MCP clients get the same operations as the `create_link` / `update_link` / `delete_link` / `get_link` / `list_links` tools on `POST /mcp`.)

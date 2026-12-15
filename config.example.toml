@@ -50,6 +50,16 @@ enabled = false
 # (/api/links) with access to every link.
 api_key = ""
 
+# Optional: sign-in for OAuth clients through Cloudflare Access. Put /mcp
+# behind an Access application of its own with "Managed OAuth" turned on, and
+# name it here. A request Access has authenticated for that application and
+# one of these emails is then let in without the API key. The token is
+# verified by this server, so set all three or none.
+# [mcp.cloudflare_access]
+# team_domain = "myteam.cloudflareaccess.com"
+# aud = "<Application Audience (AUD) tag of the MCP application>"
+# emails = ["you@example.com"]
+
 # Keys for other applications that use the REST link API. Each application can
 # only see and change the links it created itself, and cannot use /mcp.
 # Generate a key with: openssl rand -hex 24
