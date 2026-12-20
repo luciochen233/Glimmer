@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -18,6 +19,41 @@ type Config struct {
 	Database DatabaseConfig `toml:"database"`
 	Slugs    SlugConfig     `toml:"slugs"`
 	Upload   UploadConfig   `toml:"upload"`
+	// Users lists the people who sign in to Glimmer. Each one has links,
+	// pastes and uploads of their own and cannot see anyone else's. The first
+	// entry is the owner: everything created before users existed is theirs,
+	// and only they see the request log, anonymous links and links made by
+	// applications. Leave it out for a single-user install.
+	Users []UserConfig `toml:"users"`
+}
+
+// UserConfig is one [[users]] entry.
+type UserConfig struct {
+	// ID is a short, stable identifier (a-z, 0-9, '-', '_'). For everyone but
+	// the owner it is what their links, pastes and uploads are stored under,
+	// so never change it once the user has data. The owner's data is stored
+	// under "admin" whatever their id is.
+	ID string `toml:"id"`
+	// Name is shown in the page chrome; defaults to ID.
+	Name string `toml:"name"`
+	// Email and Emails are the Cloudflare Access identities that sign in as
+	// this user. Matched case-insensitively.
+	Email  string   `toml:"email"`
+	Emails []string `toml:"emails"`
+	// MCPAPIKey is an optional personal key for POST /mcp. A request with it
+	// acts as this user. The shared [mcp] api_key acts as the owner.
+	MCPAPIKey string `toml:"mcp_api_key"`
+}
+
+// AllEmails returns Email and Emails together, trimmed, without blanks.
+func (u UserConfig) AllEmails() []string {
+	var out []string
+	for _, e := range append([]string{u.Email}, u.Emails...) {
+		if e = strings.TrimSpace(e); e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 type ServerConfig struct {
@@ -176,6 +212,10 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
+	if err := validateUsers(cfg); err != nil {
+		return nil, err
+	}
+
 	if cfg.Server.ProxyHops < 1 {
 		cfg.Server.ProxyHops = 1
 	}
@@ -185,4 +225,53 @@ func Load(path string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// validateUsers checks the [[users]] list: ids that cannot be confused with
+// the creator values Glimmer already stores ("admin", "anonymous", "api:..."),
+// no email or key shared between two users, and personal MCP keys as long as
+// application keys and different from every other key.
+func validateUsers(cfg *Config) error {
+	ids := map[string]bool{}
+	emails := map[string]string{}
+	keys := map[string]bool{}
+	for i, u := range cfg.Users {
+		owner := i == 0
+		if !validAPIKeyName(u.ID) {
+			return fmt.Errorf("users: id %q must be 1-32 characters of a-z, 0-9, '-' or '_'", u.ID)
+		}
+		if u.ID == "anonymous" || strings.HasPrefix(u.ID, "api:") || (!owner && u.ID == "admin") {
+			return fmt.Errorf("users: id %q is reserved", u.ID)
+		}
+		if ids[u.ID] {
+			return fmt.Errorf("users: duplicate id %q", u.ID)
+		}
+		ids[u.ID] = true
+		all := u.AllEmails()
+		if !owner && len(all) == 0 && u.MCPAPIKey == "" {
+			return fmt.Errorf("users: %q has no email and no mcp_api_key, so cannot sign in", u.ID)
+		}
+		for _, e := range all {
+			k := strings.ToLower(e)
+			if other, dup := emails[k]; dup {
+				return fmt.Errorf("users: email %q is listed for both %q and %q", e, other, u.ID)
+			}
+			emails[k] = u.ID
+		}
+		if u.MCPAPIKey != "" {
+			if len(u.MCPAPIKey) < 24 {
+				return fmt.Errorf("users: mcp_api_key for %q is too short (use at least 24 random characters)", u.ID)
+			}
+			if u.MCPAPIKey == cfg.MCP.APIKey || keys[u.MCPAPIKey] {
+				return fmt.Errorf("users: mcp_api_key for %q must differ from mcp.api_key and every other key", u.ID)
+			}
+			for _, k := range cfg.API.Keys {
+				if k.Key == u.MCPAPIKey {
+					return fmt.Errorf("users: mcp_api_key for %q must differ from mcp.api_key and every other key", u.ID)
+				}
+			}
+			keys[u.MCPAPIKey] = true
+		}
+	}
+	return nil
 }

@@ -44,7 +44,7 @@ func TestPasteSummaryBackfill(t *testing.T) {
 	}
 
 	// ListPasteSummaries must return the summary and NOT the content.
-	got, err := d.ListPasteSummaries(10, 0)
+	got, err := d.ListPasteSummaries(OwnerKey, 10, 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
