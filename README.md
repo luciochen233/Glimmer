@@ -192,9 +192,34 @@ enabled = true
 api_key = "replace-with-a-long-random-token"
 ```
 
-MCP clients can authenticate with `Authorization: Bearer <api_key>` or `X-API-Key: <api_key>`. Basic auth using the configured admin username and password is also accepted. The endpoint exposes tools for listing, creating, updating, and deleting links and pastes, plus listing and deleting upload metadata/files.
+MCP clients can authenticate with `Authorization: Bearer <api_key>` or `X-API-Key: <api_key>`. Basic auth using the configured admin username and password is also accepted. Both act as the owner; with [`[[users]]`](#more-than-one-user), a user's own `mcp_api_key` or Access sign-in acts as that user, and every tool only sees that user's links, pastes and uploads. The endpoint exposes tools for listing, creating, updating, and deleting links and pastes, plus listing and deleting upload metadata/files.
 
 **OAuth clients (Cloudflare Access).** Clients that can only sign in with OAuth, such as Claude's custom connectors, cannot send the API key. For those, put `/mcp` behind a Cloudflare Access application of its own with Managed OAuth turned on (a separate hostname that proxies to this server works well and leaves key-based clients on the main address alone), and set `[mcp.cloudflare_access]` (`team_domain`, `aud`, `emails`). A request that Access authenticated for that application and an allowed email is accepted without the key. The token is verified by this server against the team's signing keys, so a request that reaches the server without passing through Access gains nothing.
+
+### More than one user
+
+Glimmer can be shared by several people, each with links, pastes and uploads of their own. List them in `config.toml`:
+
+```toml
+[[users]]                 # the first entry is the owner
+id    = "lucio"
+name  = "Lucio"           # shown in the sidebar; defaults to id
+email = "owner@example.com"
+# emails = ["owner@example.com", "other-address@example.com"]   # several Access identities
+
+[[users]]
+id    = "shu"             # a-z, 0-9, - or _; never change it once she has data
+name  = "Shu"
+email = "second-person@example.com"
+# mcp_api_key = "at-least-24-random-chars"   # optional personal key for POST /mcp
+```
+
+- **Who is who.** A user signs in through Cloudflare Access: the verified email picks the user. An email no user lists is refused, even if Access let it through. The password login and the Basic-auth MCP login are the owner's. The shared `[mcp] api_key` acts as the owner; a user's own `mcp_api_key` acts as that user. If `[admin.cloudflare_access] emails` (or `[mcp.cloudflare_access] emails`) is set, it is an extra gate in front of the users; leave it empty and the users' emails are the allowlist.
+- **Separate data.** Each user sees, lists, edits, deletes, resizes and gets QR codes for only their own links, pastes and uploads, in the admin pages and over MCP. Someone else's item looks exactly like one that does not exist. Deduplicating a URL on shortening only reuses your own link. The dashboard's stats and Quick Links are per user.
+- **Shared public names.** Short links, paste names and upload files are one public namespace: `/<slug>`, `/bin/<name>` and `/uploads/<file>` work for everyone, and a slug or paste name someone else already uses is simply "taken".
+- **The owner.** The first user owns everything created before there were users (no data is rewritten: the owner's rows are stored as `admin`, other users' under their `id`), and is the only one who sees the request log, the Anonymous Links and App Links sections. Other users get 403 on `/admin/log`. Do not reorder the list: the first entry always owns the old data.
+- **Upgrading.** On first start the database gains an `owner` column on pastes and uploads and a `user_id` column on sessions, all defaulting to the owner. Existing sessions stay signed in as the owner. Upload files on disk without a database row belong to the owner.
+- Without a `[[users]]` section Glimmer behaves as before: one user, and every email Access lets through signs in as them.
 
 ### REST API for agents and applications
 
@@ -204,7 +229,7 @@ MCP clients can authenticate with `Authorization: Bearer <api_key>` or `X-API-Ke
 
 | Key | Configured as | Reach |
 |---|---|---|
-| Administrator | `[mcp] api_key` (needs `[mcp] enabled = true`) | Every link. Also authenticates `POST /mcp`. Links it creates are recorded as `created_by = "admin"`. |
+| Administrator | `[mcp] api_key` (needs `[mcp] enabled = true`) | Every link except those of other `[[users]]` (the owner's, anonymous and applications' links). Also authenticates `POST /mcp` as the owner. Links it creates are recorded as `created_by = "admin"`. |
 | Application | one `[[api.keys]]` entry per app | Only the links that app created (`created_by = "api:<name>"`). Any other link looks like it does not exist. Cannot use `/mcp`. |
 
 ```toml
