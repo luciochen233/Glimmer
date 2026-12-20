@@ -56,8 +56,11 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// make many requests. Falls back to Basic auth, which is CPU-expensive and
 	// therefore both per-IP rate-limited and routed through the bcrypt gate so
 	// it cannot exhaust the CPU on small hardware.
-	authorized := s.mcpAPIKeyAuth(r) || s.mcpAccessAuth(r)
-	if !authorized {
+	principal := s.mcpAPIKeyAuth(r)
+	if principal == nil {
+		principal = s.mcpAccessAuth(r)
+	}
+	if principal == nil {
 		if r.Header.Get("Authorization") != "" {
 			ip := s.clientIP(r)
 			if !s.authLimiter.Allow(ip) {
@@ -72,9 +75,12 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			writeMCPHTTPError(w, nil, http.StatusServiceUnavailable, -32000, "Server busy")
 			return
 		}
-		authorized = ok
+		if ok {
+			// The admin password belongs to the owner.
+			principal = s.users().owner()
+		}
 	}
-	if !authorized {
+	if principal == nil {
 		if r.Header.Get("Authorization") != "" || r.Header.Get("X-API-Key") != "" {
 			log.Printf("mcp auth FAILED from %s", s.clientIP(r))
 		}
@@ -116,7 +122,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		writeMCPResult(w, req.ID, map[string]any{"tools": mcpTools()})
 	case "tools/call":
-		s.handleMCPToolCall(w, req)
+		s.handleMCPToolCall(w, req, principal)
 	default:
 		writeMCPJSON(w, http.StatusNotFound, mcpResponse{
 			JSONRPC: "2.0",
@@ -134,19 +140,24 @@ func (s *Server) handleMCPMethodNotAllowed(w http.ResponseWriter, r *http.Reques
 	writeMCPHTTPError(w, nil, http.StatusMethodNotAllowed, -32000, "Use POST for MCP requests")
 }
 
-// mcpAPIKeyAuth checks the configured API key via constant-time comparison.
-// Returns false (rather than matching) when no API key is configured.
-func (s *Server) mcpAPIKeyAuth(r *http.Request) bool {
-	if s.cfg.MCP.APIKey == "" {
-		return false
+// mcpAPIKeyAuth returns who a presented API key belongs to: the shared
+// [mcp] api_key is the owner, a [[users]] mcp_api_key is that user. Keys are
+// compared in constant time. nil when no key matches.
+func (s *Server) mcpAPIKeyAuth(r *http.Request) *user {
+	for _, token := range []string{bearerToken(r.Header.Get("Authorization")), r.Header.Get("X-API-Key")} {
+		if token == "" {
+			continue
+		}
+		shared := s.cfg.MCP.APIKey != "" && constantTimeEqual(token, s.cfg.MCP.APIKey)
+		personal := s.users().byMCPKey(token)
+		if shared {
+			return s.users().owner()
+		}
+		if personal != nil {
+			return personal
+		}
 	}
-	if token := bearerToken(r.Header.Get("Authorization")); token != "" && constantTimeEqual(token, s.cfg.MCP.APIKey) {
-		return true
-	}
-	if token := r.Header.Get("X-API-Key"); token != "" && constantTimeEqual(token, s.cfg.MCP.APIKey) {
-		return true
-	}
-	return false
+	return nil
 }
 
 // mcpBasicAuth verifies HTTP Basic credentials against the admin password.
@@ -164,20 +175,25 @@ func (s *Server) mcpBasicAuth(r *http.Request) (ok bool, available bool) {
 	return userOK && pwOK, true
 }
 
-// mcpAccessAuth reports whether Cloudflare Access vouches for the caller: the
-// request carries an Access token for the MCP application and an allowed
-// email (see [mcp.cloudflare_access]). OAuth clients sign in this way; the
-// token is verified here, so reaching this server without passing through
-// Access gains nothing.
-func (s *Server) mcpAccessAuth(r *http.Request) bool {
+// mcpAccessAuth returns the user Cloudflare Access vouches for: the request
+// carries an Access token for the MCP application and an allowed email (see
+// [mcp.cloudflare_access]) that belongs to a user. OAuth clients sign in this
+// way; the token is verified here, so reaching this server without passing
+// through Access gains nothing. An email no user lists is refused.
+func (s *Server) mcpAccessAuth(r *http.Request) *user {
 	if s.mcpAccess == nil || r.Header.Get(cfaccess.Header) == "" {
-		return false
+		return nil
 	}
-	if _, err := s.mcpAccess.Email(r); err != nil {
+	email, err := s.mcpAccess.Email(r)
+	if err != nil {
 		log.Printf("mcp cloudflare access sign-in refused from %s: %v", s.clientIP(r), err)
-		return false
+		return nil
 	}
-	return true
+	u := s.users().byEmail(email)
+	if u == nil {
+		log.Printf("mcp cloudflare access sign-in refused from %s: %s is not a Glimmer user", s.clientIP(r), email)
+	}
+	return u
 }
 
 func (s *Server) validMCPOrigin(r *http.Request) bool {
@@ -196,7 +212,15 @@ func (s *Server) validMCPOrigin(r *http.Request) bool {
 	return strings.EqualFold(originURL.Scheme, baseURL.Scheme) && strings.EqualFold(originURL.Host, baseURL.Host)
 }
 
-func (s *Server) handleMCPToolCall(w http.ResponseWriter, req mcpRequest) {
+// mcpToolNames lists every tool handleMCPToolCall dispatches, in the order
+// tools/list shows them. Every tool acts for the signed-in principal only.
+var mcpToolNames = []string{
+	"list_links", "get_link", "create_link", "update_link", "delete_link",
+	"list_pastes", "get_paste", "create_paste", "update_paste", "delete_paste",
+	"list_uploads", "delete_upload",
+}
+
+func (s *Server) handleMCPToolCall(w http.ResponseWriter, req mcpRequest, u *user) {
 	var params mcpToolCallParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		writeMCPError(w, req.ID, -32602, "Invalid tool call parameters")
@@ -210,29 +234,29 @@ func (s *Server) handleMCPToolCall(w http.ResponseWriter, req mcpRequest) {
 	var err error
 	switch params.Name {
 	case "list_links":
-		result, err = s.mcpListLinks(params.Arguments)
+		result, err = s.mcpListLinks(u, params.Arguments)
 	case "get_link":
-		result, err = s.mcpGetLink(params.Arguments)
+		result, err = s.mcpGetLink(u, params.Arguments)
 	case "create_link":
-		result, err = s.mcpCreateLink(params.Arguments)
+		result, err = s.mcpCreateLink(u, params.Arguments)
 	case "update_link":
-		result, err = s.mcpUpdateLink(params.Arguments)
+		result, err = s.mcpUpdateLink(u, params.Arguments)
 	case "delete_link":
-		result, err = s.mcpDeleteLink(params.Arguments)
+		result, err = s.mcpDeleteLink(u, params.Arguments)
 	case "list_pastes":
-		result, err = s.mcpListPastes(params.Arguments)
+		result, err = s.mcpListPastes(u, params.Arguments)
 	case "get_paste":
-		result, err = s.mcpGetPaste(params.Arguments)
+		result, err = s.mcpGetPaste(u, params.Arguments)
 	case "create_paste":
-		result, err = s.mcpCreatePaste(params.Arguments)
+		result, err = s.mcpCreatePaste(u, params.Arguments)
 	case "update_paste":
-		result, err = s.mcpUpdatePaste(params.Arguments)
+		result, err = s.mcpUpdatePaste(u, params.Arguments)
 	case "delete_paste":
-		result, err = s.mcpDeletePaste(params.Arguments)
+		result, err = s.mcpDeletePaste(u, params.Arguments)
 	case "list_uploads":
-		result, err = s.mcpListUploads(params.Arguments)
+		result, err = s.mcpListUploads(u, params.Arguments)
 	case "delete_upload":
-		result, err = s.mcpDeleteUpload(params.Arguments)
+		result, err = s.mcpDeleteUpload(u, params.Arguments)
 	default:
 		writeMCPError(w, req.ID, -32602, "Unknown tool: "+params.Name)
 		return
@@ -256,17 +280,21 @@ func (s *Server) handleMCPToolCall(w http.ResponseWriter, req mcpRequest) {
 	})
 }
 
-func (s *Server) mcpListLinks(args map[string]any) (any, error) {
+func (s *Server) mcpListLinks(u *user, args map[string]any) (any, error) {
 	createdBy := strings.TrimSpace(stringArg(args, "created_by", ""))
 	var links []db.Link
 	var err error
-	if createdBy != "" {
-		if createdBy != "admin" && createdBy != "anonymous" {
-			return nil, fmt.Errorf("created_by must be admin or anonymous")
-		}
+	switch {
+	case createdBy == "":
+		links, err = s.db.List(u.creator())
+	case u.Owner && (createdBy == "admin" || createdBy == "anonymous"):
 		links, err = s.db.ListByCreator(createdBy)
-	} else {
-		links, err = s.db.List()
+	case !u.Owner && createdBy == u.creator():
+		links, err = s.db.ListByCreator(createdBy)
+	case u.Owner:
+		return nil, fmt.Errorf("created_by must be admin or anonymous")
+	default:
+		return nil, fmt.Errorf("created_by can only be your own id (%s)", u.creator())
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to list links: %w", err)
@@ -283,9 +311,9 @@ func (s *Server) mcpListLinks(args map[string]any) (any, error) {
 	return response, nil
 }
 
-func (s *Server) mcpGetLink(args map[string]any) (any, error) {
+func (s *Server) mcpGetLink(u *user, args map[string]any) (any, error) {
 	if id, ok := int64Arg(args, "id"); ok {
-		link, err := s.db.GetByID(id)
+		link, err := s.db.GetByID(u.creator(), id)
 		if err != nil {
 			return nil, notFoundOrWrapped("link", err)
 		}
@@ -295,14 +323,14 @@ func (s *Server) mcpGetLink(args map[string]any) (any, error) {
 	if sl == "" {
 		return nil, fmt.Errorf("id or slug is required")
 	}
-	link, err := s.db.GetBySlug(strings.ToLower(sl))
+	link, err := s.db.GetBySlugOwned(u.creator(), strings.ToLower(sl))
 	if err != nil {
 		return nil, notFoundOrWrapped("link", err)
 	}
 	return s.toMCPLink(*link), nil
 }
 
-func (s *Server) mcpCreateLink(args map[string]any) (any, error) {
+func (s *Server) mcpCreateLink(u *user, args map[string]any) (any, error) {
 	rawURL := strings.TrimSpace(stringArg(args, "url", ""))
 	if err := validateRedirectURL(&rawURL); err != nil {
 		return nil, err
@@ -327,12 +355,17 @@ func (s *Server) mcpCreateLink(args map[string]any) (any, error) {
 			return nil, err
 		}
 	}
-	createdBy := strings.TrimSpace(stringArg(args, "created_by", "admin"))
-	if createdBy == "" {
-		createdBy = "admin"
-	}
-	if createdBy != "admin" && createdBy != "anonymous" {
-		return nil, fmt.Errorf("created_by must be admin or anonymous")
+	// The owner may still file a link as anonymous; everyone else always
+	// creates links as themselves, whatever created_by says.
+	createdBy := u.creator()
+	if u.Owner {
+		createdBy = strings.TrimSpace(stringArg(args, "created_by", "admin"))
+		if createdBy == "" {
+			createdBy = "admin"
+		}
+		if createdBy != "admin" && createdBy != "anonymous" {
+			return nil, fmt.Errorf("created_by must be admin or anonymous")
+		}
 	}
 	link, err := s.db.Create(finalSlug, rawURL, createdBy)
 	if err != nil {
@@ -341,12 +374,12 @@ func (s *Server) mcpCreateLink(args map[string]any) (any, error) {
 	return s.toMCPLink(*link), nil
 }
 
-func (s *Server) mcpUpdateLink(args map[string]any) (any, error) {
+func (s *Server) mcpUpdateLink(u *user, args map[string]any) (any, error) {
 	id, ok := int64Arg(args, "id")
 	if !ok {
 		return nil, fmt.Errorf("id is required")
 	}
-	link, err := s.db.GetByID(id)
+	link, err := s.db.GetByID(u.creator(), id)
 	if err != nil {
 		return nil, notFoundOrWrapped("link", err)
 	}
@@ -362,32 +395,38 @@ func (s *Server) mcpUpdateLink(args map[string]any) (any, error) {
 	if err := validateRedirectURL(&newURL); err != nil {
 		return nil, err
 	}
-	if err := s.db.Update(id, newSlug, newURL); err != nil {
-		return nil, fmt.Errorf("failed to update link: %w", err)
+	if newSlug != link.Slug {
+		exists, err := s.db.SlugExists(newSlug)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check slug: %w", err)
+		}
+		if exists {
+			return nil, fmt.Errorf("slug %q is already taken", newSlug)
+		}
 	}
-	updated, err := s.db.GetByID(id)
+	if err := s.db.Update(u.creator(), id, newSlug, newURL); err != nil {
+		return nil, notFoundOrWrapped("link", err)
+	}
+	updated, err := s.db.GetByID(u.creator(), id)
 	if err != nil {
 		return nil, notFoundOrWrapped("link", err)
 	}
 	return s.toMCPLink(*updated), nil
 }
 
-func (s *Server) mcpDeleteLink(args map[string]any) (any, error) {
+func (s *Server) mcpDeleteLink(u *user, args map[string]any) (any, error) {
 	id, ok := int64Arg(args, "id")
 	if !ok {
 		return nil, fmt.Errorf("id is required")
 	}
-	if _, err := s.db.GetByID(id); err != nil {
+	if err := s.db.Delete(u.creator(), id); err != nil {
 		return nil, notFoundOrWrapped("link", err)
-	}
-	if err := s.db.Delete(id); err != nil {
-		return nil, fmt.Errorf("failed to delete link: %w", err)
 	}
 	return map[string]any{"deleted": true, "id": id}, nil
 }
 
-func (s *Server) mcpListPastes(args map[string]any) (any, error) {
-	pastes, err := s.db.ListPastes()
+func (s *Server) mcpListPastes(u *user, args map[string]any) (any, error) {
+	pastes, err := s.db.ListPastes(u.Key)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list pastes: %w", err)
 	}
@@ -404,9 +443,9 @@ func (s *Server) mcpListPastes(args map[string]any) (any, error) {
 	return response, nil
 }
 
-func (s *Server) mcpGetPaste(args map[string]any) (any, error) {
+func (s *Server) mcpGetPaste(u *user, args map[string]any) (any, error) {
 	if id, ok := int64Arg(args, "id"); ok {
-		paste, err := s.db.GetPasteByID(id)
+		paste, err := s.db.GetPasteByID(u.Key, id)
 		if err != nil {
 			return nil, notFoundOrWrapped("paste", err)
 		}
@@ -416,14 +455,14 @@ func (s *Server) mcpGetPaste(args map[string]any) (any, error) {
 	if name == "" {
 		return nil, fmt.Errorf("id or name is required")
 	}
-	paste, err := s.db.GetPasteByName(name)
+	paste, err := s.db.GetPasteByNameOwned(u.Key, name)
 	if err != nil {
 		return nil, notFoundOrWrapped("paste", err)
 	}
 	return s.toMCPPaste(*paste, true), nil
 }
 
-func (s *Server) mcpCreatePaste(args map[string]any) (any, error) {
+func (s *Server) mcpCreatePaste(u *user, args map[string]any) (any, error) {
 	name := strings.TrimSpace(stringArg(args, "name", ""))
 	title := strings.TrimSpace(stringArg(args, "title", ""))
 	content := stringArg(args, "content", "")
@@ -445,19 +484,19 @@ func (s *Server) mcpCreatePaste(args map[string]any) (any, error) {
 	if token != "" && !validPasteName(token) {
 		return nil, fmt.Errorf("token must be alphanumeric with hyphens/underscores only")
 	}
-	paste, err := s.db.CreatePaste(name, title, content, pasteSummary(content, 140), firstPasteImage(content), format, token, boolArg(args, "hidden", false))
+	paste, err := s.db.CreatePaste(u.Key, name, title, content, pasteSummary(content, 140), firstPasteImage(content), format, token, boolArg(args, "hidden", false))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create paste: %w", err)
 	}
 	return s.toMCPPaste(*paste, true), nil
 }
 
-func (s *Server) mcpUpdatePaste(args map[string]any) (any, error) {
+func (s *Server) mcpUpdatePaste(u *user, args map[string]any) (any, error) {
 	id, ok := int64Arg(args, "id")
 	if !ok {
 		return nil, fmt.Errorf("id is required")
 	}
-	paste, err := s.db.GetPasteByID(id)
+	paste, err := s.db.GetPasteByID(u.Key, id)
 	if err != nil {
 		return nil, notFoundOrWrapped("paste", err)
 	}
@@ -485,31 +524,37 @@ func (s *Server) mcpUpdatePaste(args map[string]any) (any, error) {
 	if token != "" && !validPasteName(token) {
 		return nil, fmt.Errorf("token must be alphanumeric with hyphens/underscores only")
 	}
-	if err := s.db.UpdatePaste(id, name, title, content, pasteSummary(content, 140), firstPasteImage(content), format, token, hidden); err != nil {
-		return nil, fmt.Errorf("failed to update paste: %w", err)
+	if !strings.EqualFold(name, paste.Name) {
+		exists, err := s.db.PasteNameExists(name)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check paste name: %w", err)
+		}
+		if exists {
+			return nil, fmt.Errorf("paste name %q is already taken", name)
+		}
 	}
-	updated, err := s.db.GetPasteByID(id)
+	if err := s.db.UpdatePaste(u.Key, id, name, title, content, pasteSummary(content, 140), firstPasteImage(content), format, token, hidden); err != nil {
+		return nil, notFoundOrWrapped("paste", err)
+	}
+	updated, err := s.db.GetPasteByID(u.Key, id)
 	if err != nil {
 		return nil, notFoundOrWrapped("paste", err)
 	}
 	return s.toMCPPaste(*updated, true), nil
 }
 
-func (s *Server) mcpDeletePaste(args map[string]any) (any, error) {
+func (s *Server) mcpDeletePaste(u *user, args map[string]any) (any, error) {
 	id, ok := int64Arg(args, "id")
 	if !ok {
 		return nil, fmt.Errorf("id is required")
 	}
-	if _, err := s.db.GetPasteByID(id); err != nil {
+	if err := s.db.DeletePaste(u.Key, id); err != nil {
 		return nil, notFoundOrWrapped("paste", err)
-	}
-	if err := s.db.DeletePaste(id); err != nil {
-		return nil, fmt.Errorf("failed to delete paste: %w", err)
 	}
 	return map[string]any{"deleted": true, "id": id}, nil
 }
 
-func (s *Server) mcpListUploads(args map[string]any) (any, error) {
+func (s *Server) mcpListUploads(u *user, args map[string]any) (any, error) {
 	entries, err := os.ReadDir(s.cfg.Upload.Dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -517,11 +562,14 @@ func (s *Server) mcpListUploads(args map[string]any) (any, error) {
 		}
 		return nil, fmt.Errorf("failed to list upload directory: %w", err)
 	}
-	names, _ := s.db.ListUploadNames()
+	names, err := s.db.ListUploadMeta()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list uploads: %w", err)
+	}
 	query := strings.ToLower(strings.TrimSpace(stringArg(args, "query", "")))
 	response := make([]mcpUpload, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() || !validUploadFilename(entry.Name()) {
+		if entry.IsDir() || !validUploadFilename(entry.Name()) || !names.Owns(u.Key, entry.Name()) {
 			continue
 		}
 		info, err := entry.Info()
@@ -530,7 +578,7 @@ func (s *Server) mcpListUploads(args map[string]any) (any, error) {
 		}
 		upload := mcpUpload{
 			Filename:     entry.Name(),
-			OriginalName: names[entry.Name()],
+			OriginalName: names[entry.Name()].OriginalName,
 			URL:          joinBaseURL(s.cfg.Server.BaseURL, "/uploads/"+entry.Name()),
 			Size:         info.Size(),
 			SizeHuman:    formatBytes(info.Size()),
@@ -546,17 +594,25 @@ func (s *Server) mcpListUploads(args map[string]any) (any, error) {
 	return response, nil
 }
 
-func (s *Server) mcpDeleteUpload(args map[string]any) (any, error) {
+func (s *Server) mcpDeleteUpload(u *user, args map[string]any) (any, error) {
 	filename := strings.TrimSpace(stringArg(args, "filename", ""))
 	if !validUploadFilename(filename) {
 		return nil, fmt.Errorf("invalid upload filename")
+	}
+	// Another user's file is "not found", like a file that does not exist.
+	owned, err := s.db.UploadOwnedBy(u.Key, filename)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check upload: %w", err)
+	}
+	if !owned {
+		return nil, fmt.Errorf("upload not found")
 	}
 	path := filepath.Join(s.cfg.Upload.Dir, filename)
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("failed to delete upload: %w", err)
 	}
 	os.Remove(s.thumbPath(filename))
-	if err := s.db.DeleteUpload(filename); err != nil {
+	if err := s.db.DeleteUpload(u.Key, filename); err != nil {
 		return nil, fmt.Errorf("failed to delete upload metadata: %w", err)
 	}
 	return map[string]any{"deleted": true, "filename": filename}, nil
@@ -570,7 +626,7 @@ func mcpTools() []map[string]any {
 			"description": "List Glimmer short links. Optional filters: query and created_by.",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 				"query":      map[string]any{"type": "string", "description": "Case-insensitive search over slug, URL, creator, and short URL."},
-				"created_by": map[string]any{"type": "string", "enum": []string{"admin", "anonymous"}},
+				"created_by": map[string]any{"type": "string", "description": "admin or anonymous (owner only); other users may give their own id."},
 			}},
 		},
 		{
@@ -653,7 +709,7 @@ func linkWriteSchema(create bool) map[string]any {
 			"id":         map[string]any{"type": "integer"},
 			"url":        map[string]any{"type": "string", "description": "HTTP or HTTPS URL."},
 			"slug":       map[string]any{"type": "string", "description": "Optional custom slug. Letters, numbers, hyphens, and underscores only."},
-			"created_by": map[string]any{"type": "string", "enum": []string{"admin", "anonymous"}, "description": "Defaults to admin."},
+			"created_by": map[string]any{"type": "string", "enum": []string{"admin", "anonymous"}, "description": "Owner only; defaults to admin. Other users always create links as themselves."},
 		},
 	}
 }

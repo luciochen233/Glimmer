@@ -23,10 +23,12 @@
         <span class="stats-value">{{len .AdminLinks}}</span>
         <span class="stats-label">My Links</span>
     </div>
+    {{if .IsOwner}}
     <div class="stats-card">
         <span class="stats-value">{{len .AnonLinks}}</span>
         <span class="stats-label">Anonymous</span>
     </div>
+    {{end}}
     <div class="stats-card">
         <span class="stats-value">{{len .TopLinks}}</span>
         <span class="stats-label">Quick Links</span>
@@ -153,6 +155,7 @@
 </section>
 {{end}}
 
+{{if .IsOwner}}
 <section style="margin-bottom: 2rem;">
     <div class="section-header">
         <div>
@@ -203,6 +206,7 @@
         </div>
     </div>
 </section>
+{{end}}
 
 <script src="/static/js/admin.js"></script>
 {{end}}

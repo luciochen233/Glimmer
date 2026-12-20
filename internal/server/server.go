@@ -38,14 +38,21 @@ type Server struct {
 	// thumbMu serialises thumbnail generation: a full image decode can cost
 	// ~100 MB, so concurrent requests for uncached thumbnails must not stack.
 	thumbMu sync.Mutex
+
+	// The configured users; built on first use by users().
+	usersOnce sync.Once
+	userDir   *userDirectory
+	// patterns lists every route registered on the mux, in order (routes()).
+	patterns []string
 }
 
 func New(cfg *config.Config, database *db.DB) *Server {
 	ttl := time.Duration(cfg.Admin.SessionHours) * time.Hour
-	return &Server{
+	dir := newUserDirectory(cfg)
+	s := &Server{
 		cfg:         cfg,
-		access:      cfaccess.New(cfg.Admin.CloudflareAccess),
-		mcpAccess:   newAccessChecker(cfg.MCP.CloudflareAccess),
+		access:      cfaccess.New(accessConfigFor(cfg.Admin.CloudflareAccess, dir)),
+		mcpAccess:   newAccessChecker(accessConfigFor(cfg.MCP.CloudflareAccess, dir)),
 		db:          database,
 		sessions:    newSessionStore(database, ttl),
 		authLimiter: newRateLimiter(1 * time.Second),
@@ -54,7 +61,10 @@ func New(cfg *config.Config, database *db.DB) *Server {
 		pwGate:       httpguard.NewPasswordGate(runtime.NumCPU()),
 		reqlog:       newRequestLog(100),
 		tokenLimiter: newRateLimiter(1 * time.Second),
+		userDir:      dir,
 	}
+	s.usersOnce.Do(func() {}) // userDir is already built
+	return s
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -107,6 +117,94 @@ func isUploadRoute(r *http.Request) bool {
 	return r.URL.Path == "/admin/upload" || r.URL.Path == "/admin/upload-file"
 }
 
+// routes builds the mux. Every pattern goes through handle/handleH so the
+// list in s.patterns is complete: the isolation tests check that every
+// signed-in route has a case.
+func (s *Server) routes() *http.ServeMux {
+	s.patterns = nil
+	mux := http.NewServeMux()
+
+	// Static files
+	staticSub, _ := fs.Sub(staticFS, "static")
+	s.handleH(mux, "GET /static/", http.StripPrefix("/static/", http.FileServer(noDirFS{FS: http.FS(staticSub)})))
+
+	// Uploaded files (public — appear in public pastes). Non-image files are
+	// served as attachments to prevent same-origin XSS via HTML/SVG/JS uploads.
+	// The more specific /uploads/thumb/ route wins for thumbnails.
+	s.handle(mux, "GET /uploads/thumb/{filename}", s.handleThumb)
+	s.handle(mux, "GET /uploads/", s.handleUploadsServe)
+
+	// Public routes
+	s.handle(mux, "GET /{$}", s.handleIndex)
+	s.handle(mux, "GET /healthz", s.handleHealthz)
+	// Creating a link needs a sign-in; visitors only get the readme at /.
+	s.handle(mux, "POST /shorten", s.requireAuth(s.requireCSRF(s.handleShorten)))
+
+	// Admin auth
+	s.handle(mux, "GET /admin/login", s.handleLoginPage)
+	s.handle(mux, "POST /admin/login", s.requireCSRF(s.handleLogin))
+	s.handle(mux, "POST /admin/logout", s.requireAuth(s.requireCSRF(s.handleLogout)))
+
+	// Admin routes (protected)
+	s.handle(mux, "GET /admin", s.requireAuth(s.handleAdmin))
+	s.handle(mux, "GET /admin/edit/{id}", s.requireAuth(s.handleAdminEdit))
+	s.handle(mux, "POST /admin/edit/{id}", s.requireAuth(s.requireCSRF(s.handleAdminEditSave)))
+	s.handle(mux, "POST /admin/delete/{id}", s.requireAuth(s.requireCSRF(s.handleAdminDelete)))
+	s.handle(mux, "GET /admin/qr/{slug}", s.requireAuth(s.handleQR))
+
+	// Pastebin admin routes (protected)
+	s.handle(mux, "GET /admin/bin", s.requireAuth(s.handleAdminBin))
+	s.handle(mux, "GET /admin/bin/new", s.requireAuth(s.handleAdminBinNew))
+	s.handle(mux, "POST /admin/bin/new", s.requireAuth(s.requireCSRF(s.handleAdminBinCreate)))
+	s.handle(mux, "GET /admin/bin/edit/{id}", s.requireAuth(s.handleAdminBinEdit))
+	s.handle(mux, "POST /admin/bin/edit/{id}", s.requireAuth(s.requireCSRF(s.handleAdminBinSave)))
+	s.handle(mux, "POST /admin/bin/delete/{id}", s.requireAuth(s.requireCSRF(s.handleAdminBinDelete)))
+	s.handle(mux, "GET /admin/bin/qr/{name}", s.requireAuth(s.handleBinQR))
+	s.handle(mux, "POST /admin/upload", s.requireAuth(s.handleUpload))
+	s.handle(mux, "POST /admin/upload-file", s.requireAuth(s.handleFileUpload))
+	s.handle(mux, "GET /admin/uploads", s.requireAuth(s.handleAdminUploads))
+	s.handle(mux, "POST /admin/uploads/delete/{filename}", s.requireAuth(s.requireCSRF(s.handleAdminUploadDelete)))
+	s.handle(mux, "POST /admin/uploads/resize/{filename}", s.requireAuth(s.handleAdminUploadResize))
+	s.handle(mux, "GET /admin/log", s.requireAuth(s.requireOwner(s.handleAdminLog)))
+
+	if s.cfg.MCP.Enabled {
+		s.handle(mux, "POST /mcp", s.handleMCP)
+		s.handle(mux, "GET /mcp", s.handleMCPMethodNotAllowed)
+		s.handle(mux, "DELETE /mcp", s.handleMCPMethodNotAllowed)
+	}
+
+	// REST link API for agents and other applications. Registered only when at
+	// least one key can authenticate (the [mcp] api_key or an [[api.keys]]
+	// entry), so a server without keys never exposes it; visitors who don't
+	// know the routes get a 404 like any other unknown path.
+	if s.apiEnabled() {
+		s.handle(mux, "POST /api/links", s.apiCreateLink)
+		s.handle(mux, "GET /api/links", s.apiListLinks)
+		s.handle(mux, "GET /api/links/{slug}", s.apiGetLink)
+		s.handle(mux, "PATCH /api/links/{slug}", s.apiUpdateLink)
+		s.handle(mux, "DELETE /api/links/{slug}", s.apiDeleteLink)
+	}
+
+	// Pastebin public routes (before catch-all)
+	s.handle(mux, "GET /bin/{name}", s.handleBinView)
+	s.handle(mux, "GET /bin/{name}/{token}", s.handleBinView)
+
+	// Redirect catch-all (must be last)
+	s.handle(mux, "GET /{slug}", s.handleRedirect)
+
+	return mux
+}
+
+func (s *Server) handle(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
+	s.patterns = append(s.patterns, pattern)
+	mux.HandleFunc(pattern, h)
+}
+
+func (s *Server) handleH(mux *http.ServeMux, pattern string, h http.Handler) {
+	s.patterns = append(s.patterns, pattern)
+	mux.Handle(pattern, h)
+}
+
 func (s *Server) Start() error {
 	initTemplates()
 	s.backfillPasteSummaries()
@@ -116,75 +214,7 @@ func (s *Server) Start() error {
 		return fmt.Errorf("creating upload directory: %w", err)
 	}
 
-	mux := http.NewServeMux()
-
-	// Static files
-	staticSub, _ := fs.Sub(staticFS, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(noDirFS{FS: http.FS(staticSub)})))
-
-	// Uploaded files (public — appear in public pastes). Non-image files are
-	// served as attachments to prevent same-origin XSS via HTML/SVG/JS uploads.
-	// The more specific /uploads/thumb/ route wins for thumbnails.
-	mux.HandleFunc("GET /uploads/thumb/{filename}", s.handleThumb)
-	mux.HandleFunc("GET /uploads/", s.handleUploadsServe)
-
-	// Public routes
-	mux.HandleFunc("GET /{$}", s.handleIndex)
-	mux.HandleFunc("GET /healthz", s.handleHealthz)
-	// Creating a link needs a sign-in; visitors only get the readme at /.
-	mux.HandleFunc("POST /shorten", s.requireAuth(s.requireCSRF(s.handleShorten)))
-
-	// Admin auth
-	mux.HandleFunc("GET /admin/login", s.handleLoginPage)
-	mux.HandleFunc("POST /admin/login", s.requireCSRF(s.handleLogin))
-	mux.HandleFunc("POST /admin/logout", s.requireAuth(s.requireCSRF(s.handleLogout)))
-
-	// Admin routes (protected)
-	mux.HandleFunc("GET /admin", s.requireAuth(s.handleAdmin))
-	mux.HandleFunc("GET /admin/edit/{id}", s.requireAuth(s.handleAdminEdit))
-	mux.HandleFunc("POST /admin/edit/{id}", s.requireAuth(s.requireCSRF(s.handleAdminEditSave)))
-	mux.HandleFunc("POST /admin/delete/{id}", s.requireAuth(s.requireCSRF(s.handleAdminDelete)))
-	mux.HandleFunc("GET /admin/qr/{slug}", s.requireAuth(s.handleQR))
-
-	// Pastebin admin routes (protected)
-	mux.HandleFunc("GET /admin/bin", s.requireAuth(s.handleAdminBin))
-	mux.HandleFunc("GET /admin/bin/new", s.requireAuth(s.handleAdminBinNew))
-	mux.HandleFunc("POST /admin/bin/new", s.requireAuth(s.requireCSRF(s.handleAdminBinCreate)))
-	mux.HandleFunc("GET /admin/bin/edit/{id}", s.requireAuth(s.handleAdminBinEdit))
-	mux.HandleFunc("POST /admin/bin/edit/{id}", s.requireAuth(s.requireCSRF(s.handleAdminBinSave)))
-	mux.HandleFunc("POST /admin/bin/delete/{id}", s.requireAuth(s.requireCSRF(s.handleAdminBinDelete)))
-	mux.HandleFunc("GET /admin/bin/qr/{name}", s.requireAuth(s.handleBinQR))
-	mux.HandleFunc("POST /admin/upload", s.requireAuth(s.handleUpload))
-	mux.HandleFunc("POST /admin/upload-file", s.requireAuth(s.handleFileUpload))
-	mux.HandleFunc("GET /admin/uploads", s.requireAuth(s.handleAdminUploads))
-	mux.HandleFunc("POST /admin/uploads/delete/{filename}", s.requireAuth(s.requireCSRF(s.handleAdminUploadDelete)))
-	mux.HandleFunc("POST /admin/uploads/resize/{filename}", s.requireAuth(s.handleAdminUploadResize))
-	mux.HandleFunc("GET /admin/log", s.requireAuth(s.handleAdminLog))
-
-	if s.cfg.MCP.Enabled {
-		mux.HandleFunc("POST /mcp", s.handleMCP)
-		mux.HandleFunc("GET /mcp", s.handleMCPMethodNotAllowed)
-		mux.HandleFunc("DELETE /mcp", s.handleMCPMethodNotAllowed)
-	}
-
-	// REST link API for agents and other applications. Registered only when at
-	// least one key can authenticate (the [mcp] api_key or an [[api.keys]]
-	// entry), so a server without keys never exposes it; visitors who don't
-	// know the routes get a 404 like any other unknown path.
-	if s.apiEnabled() {
-		mux.HandleFunc("POST /api/links", s.apiCreateLink)
-		mux.HandleFunc("GET /api/links", s.apiListLinks)
-		mux.HandleFunc("GET /api/links/{slug}", s.apiGetLink)
-		mux.HandleFunc("PATCH /api/links/{slug}", s.apiUpdateLink)
-		mux.HandleFunc("DELETE /api/links/{slug}", s.apiDeleteLink)
-	}
-
-	// Pastebin public routes (before catch-all)
-	mux.HandleFunc("GET /bin/{name}", s.handleBinView)
-	mux.HandleFunc("GET /bin/{name}/{token}", s.handleBinView)
-
-	// Redirect catch-all (must be last)
-	mux.HandleFunc("GET /{slug}", s.handleRedirect)
+	mux := s.routes()
 
 	// Empty host = all interfaces. Behind a reverse proxy set server.host to
 	// 127.0.0.1 so the app (and its trust in X-Forwarded-For) is only

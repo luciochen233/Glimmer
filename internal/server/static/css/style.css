@@ -359,6 +359,20 @@ h1, h2, h3, h4, h5, h6 {
     gap: 0.5rem;
 }
 
+.sidebar-user {
+    font-size: 0.8rem;
+    color: var(--color-text-muted);
+    margin: 0 0 0.25rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sidebar-user strong {
+    color: var(--color-text-main);
+    font-weight: 600;
+}
+
 /* Main content area */
 .main-wrapper {
     margin-left: 260px;

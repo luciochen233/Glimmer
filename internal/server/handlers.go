@@ -56,6 +56,8 @@ type pageData struct {
 	Uploads     any
 	LogEntries  any
 	LoggedIn    bool
+	UserName    string // who is signed in, shown in the sidebar
+	IsOwner     bool   // the owner sees the request log and owner-only sections
 	ActiveNav   string // "links" | "pastes" | "uploads" | "shorten" | "log" — for sidebar highlight
 	CSRFToken   string
 	UploadMaxMB int64
@@ -118,8 +120,13 @@ func makeQRSVG(text string, size int) template.HTML {
 }
 
 func (s *Server) handleQR(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-	fullURL := s.baseURL() + "/" + slug
+	u := userFrom(r)
+	link, err := s.db.GetBySlugOwned(u.creator(), strings.ToLower(r.PathValue("slug")))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	fullURL := s.baseURL() + "/" + link.Slug
 	svg := makeQRSVG(fullURL, 200)
 	if svg == "" {
 		http.Error(w, "QR generation failed", http.StatusInternalServerError)
@@ -147,18 +154,21 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	d := pageData{BaseURL: s.baseURL(), LoggedIn: s.isLoggedIn(r), CSRFToken: s.csrfToken(w, r)}
+	u := s.sessionUser(r)
+	d := pageData{BaseURL: s.baseURL(), CSRFToken: s.csrfToken(w, r)}
 	// Creating links needs a sign-in. A visitor gets the readme page, and
 	// never the form or a ?slug= result card.
-	if !d.LoggedIn {
+	if u == nil {
 		renderTemplate(w, "home.html", d)
 		return
 	}
+	s.fillUser(&d, u)
 	d.ActiveNav = "shorten"
 	// PRG landing: POST /shorten redirects here with ?slug=... so a refresh
-	// never re-submits the form. Unknown slugs render the plain page.
+	// never re-submits the form. Unknown slugs, and other users' slugs,
+	// render the plain page.
 	if sl := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("slug"))); sl != "" {
-		if link, err := s.db.GetBySlug(sl); err == nil {
+		if link, err := s.db.GetBySlugOwned(u.creator(), sl); err == nil {
 			shortURL := s.baseURL() + "/" + link.Slug
 			d.ShortURL = shortURL
 			d.OriginalURL = link.URL
@@ -182,6 +192,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 // handleShorten creates a short link from the form on the signed-in home
 // page. The route is behind requireAuth: there is no anonymous shortening.
 func (s *Server) handleShorten(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
 	rawURL := strings.TrimSpace(r.FormValue("url"))
 	customSlug := strings.TrimSpace(r.FormValue("slug"))
 
@@ -223,8 +234,9 @@ func (s *Server) handleShorten(w http.ResponseWriter, r *http.Request) {
 		}
 		finalSlug = customSlug
 	} else {
-		// Return existing link if this URL was shortened before
-		if existing, err := s.db.GetByURL(rawURL); err == nil {
+		// Return the caller's existing link if they shortened this URL before
+		// (never another user's).
+		if existing, err := s.db.GetByURL(u.creator(), rawURL); err == nil {
 			http.Redirect(w, r, "/?slug="+url.QueryEscape(existing.Slug), http.StatusSeeOther)
 			return
 		}
@@ -236,7 +248,7 @@ func (s *Server) handleShorten(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if _, err := s.db.Create(finalSlug, rawURL, "admin"); err != nil {
+	if _, err := s.db.Create(finalSlug, rawURL, u.creator()); err != nil {
 		s.renderIndex(w, r, "Failed to create link", "", "")
 		return
 	}
@@ -251,16 +263,17 @@ func (s *Server) renderIndex(w http.ResponseWriter, r *http.Request, errMsg, sho
 	if shortURL != "" {
 		qrsvg = makeQRSVG(shortURL, 180)
 	}
-	renderTemplate(w, "index.html", pageData{
+	d := pageData{
 		BaseURL:     s.baseURL(),
 		Error:       errMsg,
 		ShortURL:    shortURL,
 		OriginalURL: originalURL,
 		QRSVG:       qrsvg,
-		LoggedIn:    true, // only reached behind requireAuth
 		ActiveNav:   "shorten",
 		CSRFToken:   s.csrfToken(w, r),
-	})
+	}
+	s.fillUser(&d, userFrom(r)) // only reached behind requireAuth
+	renderTemplate(w, "index.html", d)
 }
 
 func (s *Server) handleRedirect(w http.ResponseWriter, r *http.Request) {
@@ -335,22 +348,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("admin login ok from %s", s.clientIP(r))
 
-	token, err := s.sessions.Create()
-	if err != nil {
+	// The password belongs to the owner.
+	if !s.startSession(w, r, s.users().owner()) {
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
-
-	secure := s.isHTTPS(r)
-	http.SetCookie(w, &http.Cookie{
-		Name:     "session",
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   s.cfg.Admin.SessionHours * 3600,
-	})
 
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
@@ -371,37 +373,51 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminPage(w http.ResponseWriter, r *http.Request, nav string) pageData {
-	return pageData{
+	d := pageData{
 		BaseURL:     s.baseURL(),
-		LoggedIn:    true,
 		ActiveNav:   nav,
 		CSRFToken:   s.csrfToken(w, r),
 		UploadMaxMB: s.cfg.Upload.MaxSize,
 	}
+	s.fillUser(&d, userFrom(r))
+	return d
+}
+
+// fillUser marks a page as signed in (sidebar) for u and says who that is.
+func (s *Server) fillUser(d *pageData, u *user) {
+	if u == nil {
+		return
+	}
+	d.LoggedIn = true
+	d.UserName = u.Name
+	d.IsOwner = u.Owner
 }
 
 func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
 	// Cap each table at the most recent 500 rows; link rows are small, but this
 	// keeps the dashboard bounded as the link count grows.
-	adminLinks, err := s.db.ListRecentByCreator("admin", 500)
+	myLinks, err := s.db.ListRecentByCreator(u.creator(), 500)
 	if err != nil {
 		http.Error(w, "Database error", http.StatusInternalServerError)
 		return
 	}
-	anonLinks, err := s.db.ListRecentByCreator("anonymous", 500)
-	if err != nil {
-		http.Error(w, "Database error", http.StatusInternalServerError)
-		return
-	}
-
-	appLinks, _ := s.db.ListRecentByAPIClients(500)
-	topLinks, _ := s.db.TopLinks("admin", 20)
+	topLinks, _ := s.db.TopLinks(u.creator(), 20)
 
 	d := s.adminPage(w, r, "links")
-	d.AdminLinks = adminLinks
-	d.AnonLinks = anonLinks
-	d.AppLinks = appLinks
+	d.AdminLinks = myLinks
 	d.TopLinks = topLinks
+	// Anonymous links and links made by applications are the owner's to see.
+	if u.Owner {
+		anonLinks, err := s.db.ListRecentByCreator("anonymous", 500)
+		if err != nil {
+			http.Error(w, "Database error", http.StatusInternalServerError)
+			return
+		}
+		appLinks, _ := s.db.ListRecentByAPIClients(500)
+		d.AnonLinks = anonLinks
+		d.AppLinks = appLinks
+	}
 	renderTemplate(w, "admin.html", d)
 }
 
@@ -412,7 +428,7 @@ func (s *Server) handleAdminEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	link, err := s.db.GetByID(id)
+	link, err := s.db.GetByID(userFrom(r).creator(), id)
 	if err == sql.ErrNoRows {
 		http.NotFound(w, r)
 		return
@@ -434,11 +450,24 @@ func (s *Server) handleAdminEditSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newSlug := strings.TrimSpace(r.FormValue("slug"))
+	owner := userFrom(r).creator()
+	link, err := s.db.GetByID(owner, id)
+	if err == sql.ErrNoRows {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Database error", http.StatusInternalServerError)
+		return
+	}
+
+	// Lower-case like every other way of setting a slug: the redirect looks
+	// slugs up in lower case, so "ABC" would be unreachable and would not
+	// collide with an existing "abc".
+	newSlug := strings.ToLower(strings.TrimSpace(r.FormValue("slug")))
 	newURL := strings.TrimSpace(r.FormValue("url"))
 
 	renderEditErr := func(msg string) {
-		link, _ := s.db.GetByID(id)
 		d := s.adminPage(w, r, "links")
 		d.Link = link
 		d.Error = msg
@@ -461,7 +490,7 @@ func (s *Server) handleAdminEditSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.db.Update(id, newSlug, newURL); err != nil {
+	if err := s.db.Update(owner, id, newSlug, newURL); err != nil {
 		renderEditErr("Failed to update: slug may already be taken")
 		return
 	}
@@ -476,22 +505,16 @@ func (s *Server) handleAdminDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.db.Delete(id); err != nil {
+	// Another user's link is left alone exactly like a missing one.
+	if err := s.db.Delete(userFrom(r).creator(), id); err != nil && err != sql.ErrNoRows {
 		log.Printf("delete link %d: %v", id, err)
 	}
 
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
-func (s *Server) isLoggedIn(r *http.Request) bool {
-	cookie, err := r.Cookie("session")
-	if err != nil {
-		return false
-	}
-	return s.sessions.Valid(cookie.Value)
-}
-
-// handleAdminLog renders the in-RAM request log (newest first).
+// handleAdminLog renders the in-RAM request log (newest first). Owner-only
+// (requireOwner): it shows every visitor's requests.
 func (s *Server) handleAdminLog(w http.ResponseWriter, r *http.Request) {
 	d := s.adminPage(w, r, "log")
 	d.LogEntries = s.reqlog.Recent()
@@ -506,7 +529,7 @@ func formatTime(t time.Time) string {
 
 func (s *Server) handleBinQR(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	paste, err := s.db.GetPasteByName(name)
+	paste, err := s.db.GetPasteByNameOwned(userFrom(r).Key, name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -605,18 +628,19 @@ func (s *Server) handleBinView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	renderTemplate(w, "bin_view.html", pageData{
+	d := pageData{
 		BaseURL:   s.baseURL(),
 		Paste:     paste,
 		PasteBody: body,
-		LoggedIn:  s.isLoggedIn(r),
-	})
+	}
+	s.fillUser(&d, s.sessionUser(r))
+	renderTemplate(w, "bin_view.html", d)
 }
 
 func (s *Server) handleAdminBin(w http.ResponseWriter, r *http.Request) {
 	page := parsePage(r.URL.Query().Get("page"))
 	// Fetch one extra row to detect a next page without a separate COUNT query.
-	pastes, err := s.db.ListPasteSummaries(pastePageSize+1, (page-1)*pastePageSize)
+	pastes, err := s.db.ListPasteSummaries(userFrom(r).Key, pastePageSize+1, (page-1)*pastePageSize)
 	if err != nil {
 		http.Error(w, "Database error", http.StatusInternalServerError)
 		return
@@ -726,7 +750,7 @@ func (s *Server) handleAdminBinCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if _, err := s.db.CreatePaste(name, title, content, pasteSummary(content, 140), firstPasteImage(content), format, token, hidden); err != nil {
+	if _, err := s.db.CreatePaste(userFrom(r).Key, name, title, content, pasteSummary(content, 140), firstPasteImage(content), format, token, hidden); err != nil {
 		newErrPage("Failed to create paste")
 		return
 	}
@@ -739,7 +763,7 @@ func (s *Server) handleAdminBinEdit(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	paste, err := s.db.GetPasteByID(id)
+	paste, err := s.db.GetPasteByID(userFrom(r).Key, id)
 	if err == sql.ErrNoRows {
 		http.NotFound(w, r)
 		return
@@ -759,7 +783,7 @@ func (s *Server) handleAdminBinSave(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	paste, err := s.db.GetPasteByID(id)
+	paste, err := s.db.GetPasteByID(userFrom(r).Key, id)
 	if err == sql.ErrNoRows {
 		http.NotFound(w, r)
 		return
@@ -794,6 +818,13 @@ func (s *Server) handleAdminBinSave(w http.ResponseWriter, r *http.Request) {
 		editErrPage("Invalid name")
 		return
 	}
+	// Paste names are one namespace shared by every user (/bin/<name>).
+	if !strings.EqualFold(name, paste.Name) {
+		if exists, _ := s.db.PasteNameExists(name); exists {
+			editErrPage(fmt.Sprintf("Name %q is already taken", name))
+			return
+		}
+	}
 
 	token := paste.Token
 	switch tokenAction {
@@ -813,7 +844,7 @@ func (s *Server) handleAdminBinSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.db.UpdatePaste(id, name, title, content, pasteSummary(content, 140), firstPasteImage(content), format, token, hidden); err != nil {
+	if err := s.db.UpdatePaste(userFrom(r).Key, id, name, title, content, pasteSummary(content, 140), firstPasteImage(content), format, token, hidden); err != nil {
 		editErrPage("Failed to save: name may already be taken")
 		return
 	}
@@ -826,7 +857,8 @@ func (s *Server) handleAdminBinDelete(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.db.DeletePaste(id); err != nil {
+	// Another user's paste is left alone exactly like a missing one.
+	if err := s.db.DeletePaste(userFrom(r).Key, id); err != nil && err != sql.ErrNoRows {
 		log.Printf("delete paste %d: %v", id, err)
 	}
 	http.Redirect(w, r, "/admin/bin", http.StatusSeeOther)
@@ -1157,7 +1189,12 @@ func (s *Server) handleAdminUploads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	names, _ := s.db.ListUploadMeta()
+	names, err := s.db.ListUploadMeta()
+	if err != nil {
+		http.Error(w, "Database error", http.StatusInternalServerError)
+		return
+	}
+	owner := userFrom(r).Key
 
 	var uploads []UploadInfo
 	for _, entry := range entries {
@@ -1165,7 +1202,7 @@ func (s *Server) handleAdminUploads(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		name := entry.Name()
-		if !validUploadFilename(name) {
+		if !validUploadFilename(name) || !names.Owns(owner, name) {
 			continue
 		}
 		info, err := entry.Info()
@@ -1217,9 +1254,15 @@ func (s *Server) handleAdminUploadDelete(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Invalid filename", http.StatusBadRequest)
 		return
 	}
+	owner := userFrom(r).Key
+	// Another user's file is left alone exactly like a missing one.
+	if owned, err := s.db.UploadOwnedBy(owner, filename); err != nil || !owned {
+		http.Redirect(w, r, "/admin/uploads", http.StatusSeeOther)
+		return
+	}
 	os.Remove(filepath.Join(s.cfg.Upload.Dir, filename))
 	os.Remove(s.thumbPath(filename))
-	if err := s.db.DeleteUpload(filename); err != nil {
+	if err := s.db.DeleteUpload(owner, filename); err != nil {
 		log.Printf("delete upload %q: %v", filename, err)
 	}
 	http.Redirect(w, r, "/admin/uploads", http.StatusSeeOther)
@@ -1252,6 +1295,10 @@ func (s *Server) handleAdminUploadResize(w http.ResponseWriter, r *http.Request)
 	}
 
 	path := filepath.Join(s.cfg.Upload.Dir, filename)
+	if owned, err := s.db.UploadOwnedBy(userFrom(r).Key, filename); err != nil || !owned {
+		writeJSONError(w, http.StatusNotFound, "File not found")
+		return
+	}
 	if _, err := os.Stat(path); err != nil {
 		writeJSONError(w, http.StatusNotFound, "File not found")
 		return
@@ -1392,7 +1439,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	displayName := sanitizeDisplayFilename(header.Filename)
-	s.db.RecordUpload(filename, displayName)
+	if err := s.db.RecordUpload(userFrom(r).Key, filename, displayName); err != nil {
+		// Without its row the file would count as the owner's: do not keep it.
+		os.Remove(destPath)
+		writeJSONError(w, http.StatusInternalServerError, "Failed to save file")
+		return
+	}
 	_ = s.generateThumbnail(filename) // best-effort; lazily regenerated on first view otherwise
 	if cfg, err := imageConfig(filepath.Join(s.cfg.Upload.Dir, filename)); err == nil {
 		_ = s.db.SetUploadDims(filename, cfg.Width, cfg.Height)
@@ -1476,7 +1528,12 @@ func (s *Server) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 	if displayName == "" {
 		displayName = filename
 	}
-	s.db.RecordUpload(filename, displayName)
+	if err := s.db.RecordUpload(userFrom(r).Key, filename, displayName); err != nil {
+		// Without its row the file would count as the owner's: do not keep it.
+		os.Remove(destPath)
+		writeJSONError(w, http.StatusInternalServerError, "Failed to save file")
+		return
+	}
 
 	writeJSON(w, http.StatusOK, map[string]string{
 		"url":      fileURL,

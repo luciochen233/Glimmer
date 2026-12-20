@@ -22,6 +22,10 @@ import (
 //
 // To an application, another creator's link looks exactly like a link that
 // does not exist.
+//
+// With [[users]], the administrator's key acts for the owner: it reaches the
+// owner's links, anonymous links and every application's links (all it
+// reached before users existed), but never another user's links.
 
 // apiPrincipal is who an API request is acting as.
 type apiPrincipal struct {
@@ -37,8 +41,14 @@ func (p apiPrincipal) creator() string {
 	return "api:" + p.Name
 }
 
-func (p apiPrincipal) owns(link *db.Link) bool {
-	return p.Admin || link.CreatedBy == p.creator()
+// scope is the db owner key that limits what this principal sees: the owner's
+// scope for the administrator's key, the application's own creator value
+// otherwise.
+func (p apiPrincipal) scope() string {
+	if p.Admin {
+		return db.OwnerKey
+	}
+	return p.creator()
 }
 
 // apiEnabled reports whether any key can authenticate against the REST API.
@@ -168,8 +178,8 @@ func decodeAPIBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 // apiOwnedLink loads the link named in the path if the caller may touch it.
 // Unknown links and other creators' links both yield the same 404.
 func (s *Server) apiOwnedLink(w http.ResponseWriter, r *http.Request, p apiPrincipal) (*db.Link, bool) {
-	link, err := s.db.GetBySlug(strings.ToLower(r.PathValue("slug")))
-	if err == nil && p.owns(link) {
+	link, err := s.db.GetBySlugOwned(p.scope(), strings.ToLower(r.PathValue("slug")))
+	if err == nil {
 		return link, true
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -221,7 +231,7 @@ func (s *Server) apiCreateLink(w http.ResponseWriter, r *http.Request) {
 		var existing *db.Link
 		var err error
 		if p.Admin {
-			existing, err = s.db.GetByURL(rawURL)
+			existing, err = s.db.GetByURL(p.scope(), rawURL)
 		} else {
 			existing, err = s.db.GetByURLAndCreator(rawURL, p.creator())
 		}
@@ -255,7 +265,7 @@ func (s *Server) apiListLinks(w http.ResponseWriter, r *http.Request) {
 	var links []db.Link
 	var err error
 	if p.Admin {
-		links, err = s.db.ListRecent(1000)
+		links, err = s.db.ListRecent(p.scope(), 1000)
 	} else {
 		links, err = s.db.ListRecentByCreator(p.creator(), 1000)
 	}
@@ -330,11 +340,11 @@ func (s *Server) apiUpdateLink(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.db.Update(link.ID, newSlug, newURL); err != nil {
+	if err := s.db.Update(p.scope(), link.ID, newSlug, newURL); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to update link")
 		return
 	}
-	updated, err := s.db.GetByID(link.ID)
+	updated, err := s.db.GetByID(p.scope(), link.ID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "database error")
 		return
@@ -352,7 +362,7 @@ func (s *Server) apiDeleteLink(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.db.Delete(link.ID); err != nil {
+	if err := s.db.Delete(p.scope(), link.ID); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to delete link")
 		return
 	}

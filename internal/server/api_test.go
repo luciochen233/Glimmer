@@ -255,7 +255,7 @@ func TestAPICreateLinkDeduplicatesURL(t *testing.T) {
 	}
 
 	// And exactly one row was inserted.
-	links, err := srv.db.List()
+	links, err := srv.db.List("admin")
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

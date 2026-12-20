@@ -99,7 +99,7 @@ func binGet(mux http.Handler, path string) *httptest.ResponseRecorder {
 // a paste that does not exist, or its name can be confirmed by an outsider.
 func TestHiddenPasteIndistinguishableFromMissing(t *testing.T) {
 	s := webTestServer(t, nil)
-	if _, err := s.db.CreatePaste("secret", "", "body", "", "", "text", "tok123", true); err != nil {
+	if _, err := s.db.CreatePaste("admin", "secret", "", "body", "", "", "text", "tok123", true); err != nil {
 		t.Fatal(err)
 	}
 	mux := binMux(s)
@@ -119,7 +119,7 @@ func TestHiddenPasteIndistinguishableFromMissing(t *testing.T) {
 func TestPasteTokenGuessesAreThrottled(t *testing.T) {
 	s := webTestServer(t, nil)
 	s.tokenLimiter = newRateLimiter(time.Minute)
-	if _, err := s.db.CreatePaste("locked", "", "body", "", "", "text", "tok123", false); err != nil {
+	if _, err := s.db.CreatePaste("admin", "locked", "", "body", "", "", "text", "tok123", false); err != nil {
 		t.Fatal(err)
 	}
 	mux := binMux(s)
@@ -207,7 +207,7 @@ func TestCrossOriginGuard(t *testing.T) {
 // The database must never hold a value that works as a session cookie.
 func TestSessionTokenNotStoredInClear(t *testing.T) {
 	s := webTestServer(t, nil)
-	token, err := s.sessions.Create()
+	token, err := s.sessions.Create("admin")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}

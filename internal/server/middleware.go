@@ -52,20 +52,27 @@ func (s *sessionStore) cleanup() {
 	}
 }
 
-func (s *sessionStore) Create() (string, error) {
+// Create starts a session for the user stored under userKey.
+func (s *sessionStore) Create(userKey string) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
 	token := hex.EncodeToString(b)
-	if err := s.db.CreateSession(sessionKey(token), time.Now().Add(s.ttl)); err != nil {
+	if err := s.db.CreateSession(sessionKey(token), userKey, time.Now().Add(s.ttl)); err != nil {
 		return "", err
 	}
 	return token, nil
 }
 
+// Lookup returns the user key of a live session.
+func (s *sessionStore) Lookup(token string) (string, bool) {
+	key, ok, err := s.db.SessionUser(sessionKey(token))
+	return key, ok && err == nil
+}
+
 func (s *sessionStore) Valid(token string) bool {
-	ok, _ := s.db.SessionValid(sessionKey(token))
+	_, ok := s.Lookup(token)
 	return ok
 }
 
@@ -73,36 +80,95 @@ func (s *sessionStore) Delete(token string) {
 	s.db.DeleteSession(sessionKey(token))
 }
 
+// sessionUser returns the user of the request's session cookie, or nil. A
+// session whose user has since been removed from [[users]] is no session.
+func (srv *Server) sessionUser(r *http.Request) *user {
+	cookie, err := r.Cookie("session")
+	if err != nil {
+		return nil
+	}
+	key, ok := srv.sessions.Lookup(cookie.Value)
+	if !ok {
+		return nil
+	}
+	return srv.users().byStoredKey(key)
+}
+
+// requireAuth lets a signed-in user through, with the user in the request
+// context (userFrom), and sends everyone else to the login page.
 func (srv *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie("session")
-		if err != nil || !srv.sessions.Valid(cookie.Value) {
-			if srv.accessSignIn(w, r) {
-				next(w, r)
-				return
-			}
+		u := srv.authenticate(w, r)
+		if u == nil {
 			http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 			return
 		}
-		next(w, r)
+		next(w, withUser(r, u))
 	}
 }
 
-// accessSignIn starts an admin session when Cloudflare Access sent a valid
-// token for an allowed email (see [admin.cloudflare_access]). It reports
-// whether a session was created.
-func (srv *Server) accessSignIn(w http.ResponseWriter, r *http.Request) bool {
-	if srv.access == nil {
-		return false
+// authenticate works out who is making the request. A valid Cloudflare
+// Access token wins over the session cookie: if the browser's Access
+// identity is now someone else (a shared computer), the old session is not
+// used and a session for the new identity is started. An Access email that
+// no user lists signs in nobody, even if the browser holds a session. A
+// request without a usable Access token falls back to the session cookie.
+func (srv *Server) authenticate(w http.ResponseWriter, r *http.Request) *user {
+	sess := srv.sessionUser(r)
+	if au, verified := srv.accessUser(r); verified {
+		if au == nil {
+			return nil
+		}
+		if sess == au {
+			return sess
+		}
+		if srv.startSession(w, r, au) {
+			log.Printf("login ok via cloudflare access as %q from %s", au.Name, srv.clientIP(r))
+			return au
+		}
+		return nil
+	}
+	return sess
+}
+
+// accessUser checks the request's Cloudflare Access token (see
+// [admin.cloudflare_access]). verified is false when there is no token or it
+// does not verify; then u is nil too. When the token verifies, u is the user
+// that email belongs to, or nil if it belongs to nobody.
+func (srv *Server) accessUser(r *http.Request) (u *user, verified bool) {
+	if srv.access == nil || r.Header.Get(cfaccess.Header) == "" {
+		return nil, false
 	}
 	email, err := srv.access.Email(r)
 	if err != nil {
-		if r.Header.Get(cfaccess.Header) != "" {
-			log.Printf("cloudflare access sign-in refused from %s: %v", srv.clientIP(r), err)
-		}
+		log.Printf("cloudflare access sign-in refused from %s: %v", srv.clientIP(r), err)
+		return nil, false
+	}
+	u = srv.users().byEmail(email)
+	if u == nil {
+		log.Printf("cloudflare access sign-in refused from %s: %s is not a Glimmer user", srv.clientIP(r), email)
+	}
+	return u, true
+}
+
+// accessSignIn starts a session when Cloudflare Access sent a valid token
+// for an email that belongs to a user. It reports whether one was created.
+func (srv *Server) accessSignIn(w http.ResponseWriter, r *http.Request) bool {
+	u, verified := srv.accessUser(r)
+	if !verified || u == nil {
 		return false
 	}
-	token, err := srv.sessions.Create()
+	if !srv.startSession(w, r, u) {
+		return false
+	}
+	log.Printf("login ok via cloudflare access as %q from %s", u.Name, srv.clientIP(r))
+	return true
+}
+
+// startSession creates a session for u, sets the cookie, and adds it to r so
+// the rest of this request sees it.
+func (srv *Server) startSession(w http.ResponseWriter, r *http.Request, u *user) bool {
+	token, err := srv.sessions.Create(u.Key)
 	if err != nil {
 		return false
 	}
@@ -116,7 +182,6 @@ func (srv *Server) accessSignIn(w http.ResponseWriter, r *http.Request) bool {
 		MaxAge:   srv.cfg.Admin.SessionHours * 3600,
 	})
 	r.AddCookie(&http.Cookie{Name: "session", Value: token})
-	log.Printf("admin login ok via cloudflare access (%s) from %s", email, srv.clientIP(r))
 	return true
 }
 

@@ -54,7 +54,7 @@ func webTestServer(t *testing.T, mutate func(*config.Config)) *Server {
 
 func sessionCookie(t *testing.T, s *Server) *http.Cookie {
 	t.Helper()
-	token, err := s.sessions.Create()
+	token, err := s.sessions.Create("admin")
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestShortenRedirectsToSlugLanding(t *testing.T) {
 	admin := sessionCookie(t, s)
 	req.AddCookie(admin)
 	rec := httptest.NewRecorder()
-	s.handleShorten(rec, req)
+	s.requireAuth(s.handleShorten)(rec, req)
 
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d body=%s", rec.Code, rec.Body.String())
@@ -421,7 +421,7 @@ func TestShortenNeedsSignIn(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/login" {
 		t.Fatalf("anonymous shorten: got %d to %q, want 303 to /admin/login", rec.Code, rec.Header().Get("Location"))
 	}
-	if _, err := s.db.GetByURL("https://example.com/anonymous"); err == nil {
+	if _, err := s.db.GetByURL("admin", "https://example.com/anonymous"); err == nil {
 		t.Fatal("anonymous shorten created a link")
 	}
 }

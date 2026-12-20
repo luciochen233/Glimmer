@@ -150,7 +150,7 @@ func TestMCPCreateAndListContent(t *testing.T) {
 		db: database,
 	}
 
-	linkResult, err := srv.mcpCreateLink(map[string]any{
+	linkResult, err := srv.mcpCreateLink(srv.users().owner(), map[string]any{
 		"url":  "example.com/docs",
 		"slug": "docs",
 	})
@@ -162,7 +162,7 @@ func TestMCPCreateAndListContent(t *testing.T) {
 		t.Fatalf("unexpected link result: %#v", link)
 	}
 
-	pasteResult, err := srv.mcpCreatePaste(map[string]any{
+	pasteResult, err := srv.mcpCreatePaste(srv.users().owner(), map[string]any{
 		"name":           "release-notes",
 		"title":          "Release notes",
 		"content":        "Shipped MCP support",
@@ -177,7 +177,7 @@ func TestMCPCreateAndListContent(t *testing.T) {
 		t.Fatalf("expected protected paste, got %#v", paste)
 	}
 
-	links, err := srv.mcpListLinks(map[string]any{"query": "docs"})
+	links, err := srv.mcpListLinks(srv.users().owner(), map[string]any{"query": "docs"})
 	if err != nil {
 		t.Fatalf("list links: %v", err)
 	}
