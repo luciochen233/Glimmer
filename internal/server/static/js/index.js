@@ -14,7 +14,11 @@
 
     // ---- Local history (browser localStorage, per-device) ----
 
-    var HISTORY_KEY = 'glimmer.history.v1';
+    // One history per signed-in user, so people sharing a browser do not see
+    // each other's links. The owner keeps the original key (and history).
+    var userMeta = document.querySelector('meta[name="glimmer-user"]');
+    var userKey = userMeta ? userMeta.getAttribute('content') : '';
+    var HISTORY_KEY = 'glimmer.history.v1' + (userKey && userKey !== 'admin' ? '.' + userKey : '');
     var HISTORY_MAX = 100;
 
     function loadHistory() {

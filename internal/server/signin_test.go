@@ -258,4 +258,8 @@ func TestOwnerOnlyChrome(t *testing.T) {
 	if !strings.Contains(a, "Signed in as <strong>Lucio</strong>") || !strings.Contains(b, "Signed in as <strong>Shu</strong>") {
 		t.Fatal("sidebar does not say who is signed in")
 	}
+	// The browser-side link history is keyed per user.
+	if !strings.Contains(w.do("GET", "/", w.cookieB, nil).Body.String(), `<meta name="glimmer-user" content="shu">`) {
+		t.Fatal("B's home page does not name her history key")
+	}
 }

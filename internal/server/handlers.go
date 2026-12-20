@@ -57,6 +57,7 @@ type pageData struct {
 	LogEntries  any
 	LoggedIn    bool
 	UserName    string // who is signed in, shown in the sidebar
+	UserKey     string // their storage key; scopes the browser-side link history
 	IsOwner     bool   // the owner sees the request log and owner-only sections
 	ActiveNav   string // "links" | "pastes" | "uploads" | "shorten" | "log" — for sidebar highlight
 	CSRFToken   string
@@ -390,6 +391,7 @@ func (s *Server) fillUser(d *pageData, u *user) {
 	}
 	d.LoggedIn = true
 	d.UserName = u.Name
+	d.UserKey = u.Key
 	d.IsOwner = u.Owner
 }
 
