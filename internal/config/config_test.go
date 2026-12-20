@@ -34,3 +34,33 @@ func TestAPIKeysAreValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestUsersAreValidated(t *testing.T) {
+	owner := "[[users]]\nid = \"lucio\"\nemail = \"a@example.com\"\n"
+	second := "[[users]]\nid = \"shu\"\nemail = \"b@example.com\"\n"
+	cfg, err := loadString(t, owner+second)
+	if err != nil || len(cfg.Users) != 2 || cfg.Users[1].AllEmails()[0] != "b@example.com" {
+		t.Fatalf("valid users rejected: %v %+v", err, cfg)
+	}
+	if _, err := loadString(t, "[[users]]\nid = \"admin\"\n"); err != nil {
+		t.Fatalf("owner may be called admin and sign in by password only: %v", err)
+	}
+	key := "\nmcp_api_key = \"0123456789abcdef01234567\"\n"
+	for name, body := range map[string]string{
+		"second user called admin":  owner + "[[users]]\nid = \"admin\"\nemail = \"b@example.com\"\n",
+		"anonymous":                 owner + "[[users]]\nid = \"anonymous\"\nemail = \"b@example.com\"\n",
+		"api prefix":                owner + "[[users]]\nid = \"api:solis\"\nemail = \"b@example.com\"\n",
+		"bad characters":            owner + "[[users]]\nid = \"Shu Wang\"\nemail = \"b@example.com\"\n",
+		"duplicate id":              owner + owner,
+		"shared email":              owner + "[[users]]\nid = \"shu\"\nemail = \"A@example.com\"\n",
+		"no way to sign in":         owner + "[[users]]\nid = \"shu\"\n",
+		"short personal key":        owner + second + "mcp_api_key = \"short\"\n",
+		"personal key = shared key": "[mcp]\napi_key = \"0123456789abcdef01234567\"\n" + owner + second + key,
+		"personal key = app key":    "[[api.keys]]\nname = \"solis\"\nkey = \"0123456789abcdef01234567\"\n" + owner + second + key,
+		"two users, one key":        owner + key + second + key,
+	} {
+		if _, err := loadString(t, body); err == nil || !strings.Contains(err.Error(), "users") {
+			t.Errorf("%s: expected a users error, got %v", name, err)
+		}
+	}
+}

@@ -118,10 +118,22 @@ Single light theme only — no `data-theme` switching. The design tokens are doc
 
 ### Adding a new admin route
 1. Write the handler method on `*Server` in `handlers.go`
-2. Register the route in `server.go` `Start()`, wrapped with middleware:
+2. Register the route in `server.go` `routes()` with `s.handle(...)`, wrapped with middleware:
    - Read routes: `s.requireAuth(s.handleFoo)`
    - Write routes: `s.requireAuth(s.requireCSRF(s.handleFoo))`
-3. Add the route to the URL routes table in `README.md`
+   - Owner-only routes: add `s.requireOwner(...)` inside `requireAuth`
+3. Scope every data access to `userFrom(r)` (see "Users" below) and add a case to
+   `isolationRouteCases()` in `isolation_test.go`; `TestIsolationCoversEveryRoute` fails until you do
+4. Add the route to the URL routes table in `README.md`
+
+### Users (multi-user isolation)
+`[[users]]` in config; the first entry is the owner, stored as `db.OwnerKey` (`"admin"`), others under their `id`.
+`requireAuth` puts the `*user` in the request context (`userFrom(r)`); MCP tools get it as their first argument.
+Every db method that acts for someone takes the owner key: links via `linkScope` (owner sees `admin`, `anonymous`
+and `api:*`; others only their own `created_by`), pastes/uploads via their `owner` column, upload files without a row
+are the owner's (`UploadIndex.Owns`, `UploadOwnedBy`). Someone else's item must look exactly like a missing one.
+Only the public routes (`/{slug}`, `/bin/...`, `/uploads/...`) and global namespace checks (`SlugExists`,
+`PasteNameExists`) use the unscoped lookups. A new MCP tool needs a case in `isolationMCPCases()`.
 
 ### CSRF
 Two layers. `crossOriginGuard` (middleware chain in `server.go`, wraps the whole mux) rejects any non-GET request whose `Sec-Fetch-Site`/`Origin` is not this site; requests with neither header (curl, MCP, API) pass. The per-form token below is still required — keep both.
@@ -165,7 +177,7 @@ Migrations run automatically in `db.Open()`. New columns are added with `ALTER T
 Both paste names and access tokens must pass `validPasteName()`: alphanumeric + hyphens + underscores, 1–64 chars.
 
 ### Sessions
-The `sessions` table stores `sessionKey(token)` (SHA-256), never the cookie value. Always go through `s.sessions` (`Create`/`Valid`/`Delete`) rather than the `db.*Session` functions directly.
+The `sessions` table stores `sessionKey(token)` (SHA-256), never the cookie value. Always go through `s.sessions` (`Create`/`Lookup`/`Delete`) rather than the `db.*Session` functions directly. A session carries its user (`user_id`); one whose user is no longer configured is invalid.
 
 ### lowercasePath middleware
 Redirects uppercase paths to lowercase (for QR-code URL compatibility). **Excludes** `/static/`, `/admin`, and `/uploads/` — these prefixes must stay in the exclusion list if new case-sensitive routes are added.

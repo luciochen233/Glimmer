@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"glimmer/internal/cfaccess"
 	"glimmer/internal/config"
 	"glimmer/internal/db"
 	"glimmer/internal/httpguard"
@@ -26,7 +25,7 @@ type Server struct {
 	cfg      *config.Config
 	db       *db.DB
 	sessions *sessionStore
-	access   *cfaccess.Verifier
+	access   accessChecker // nil when [admin.cloudflare_access] is not configured
 	// mcpAccess checks Access tokens on /mcp; nil when not configured.
 	mcpAccess   accessChecker
 	authLimiter *rateLimiter
@@ -51,7 +50,7 @@ func New(cfg *config.Config, database *db.DB) *Server {
 	dir := newUserDirectory(cfg)
 	s := &Server{
 		cfg:         cfg,
-		access:      cfaccess.New(accessConfigFor(cfg.Admin.CloudflareAccess, dir)),
+		access:      newAccessChecker(accessConfigFor(cfg.Admin.CloudflareAccess, dir)),
 		mcpAccess:   newAccessChecker(accessConfigFor(cfg.MCP.CloudflareAccess, dir)),
 		db:          database,
 		sessions:    newSessionStore(database, ttl),
